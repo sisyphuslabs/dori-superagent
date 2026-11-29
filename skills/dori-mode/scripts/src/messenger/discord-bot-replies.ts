@@ -25,6 +25,23 @@ export const isDoriMention = (mention: { readonly id?: string; readonly username
   return lowered === DORI_NAME || lowered === "dori dori" || lowered === "1560538193735188561";
 };
 
+/**
+ * A person's post addressed to someone else: it mentions only others, or replies to someone else's post, and does not
+ * call Dori by mention, id or name. The owner's ledger (2026-11-29): when 지브 gives another bot an order, Dori stays out.
+ */
+export const addressedElsewhere = (i: Pick<Inbound, "author" | "text" | "mentions" | "replyToAuthor">): boolean => {
+  const callsDori =
+    (i.mentions?.some(isDoriMention) ?? false) ||
+    /<@!?1560538193735188561>/.test(i.text) ||
+    i.text.toLowerCase().includes(`@${DORI_NAME}`) ||
+    i.text.includes("도리");
+  if (callsDori) return false;
+  const mentionsOthers = (i.mentions ?? []).some((m) => !isDoriMention(m));
+  const repliesToOther =
+    i.replyToAuthor !== undefined && i.replyToAuthor !== i.author && !isDoriMention(i.replyToAuthor);
+  return mentionsOthers || repliesToOther;
+};
+
 /** How many of one bot's calls in one channel are answered in the room before it is left to the lead. */
 export const BOT_REPLY_BUDGET = 6;
 

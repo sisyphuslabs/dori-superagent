@@ -6,6 +6,7 @@ import type { DoriConfig } from "./config.ts";
 import { formatInbound } from "./messenger/discord-message.ts";
 import { DiscordInbound } from "./messenger/discord-inbound.ts";
 import { startDiscordReplies } from "./messenger/discord-answers.ts";
+import { addressedElsewhere } from "./messenger/discord-bot-replies.ts";
 import { missedTalk } from "./messenger/discord-missed.ts";
 import { sessionPathForPane } from "./messenger/discord-pane.ts";
 import {
@@ -197,6 +198,8 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
         void replies.enqueueBot(i);
         return;
       }
+      // 지브가 다른 봇을 지정한 글에는 끼어들지 않는다(장부 2026-11-29): 로그에만 남는다.
+      if (addressedElsewhere(i)) return;
       void sessionPathForPane(config).then((sessionPath) => {
         if (sessionPath)
           void replies.enqueue({ channel: i.channel, messageId: i.messageId, sessionPath, author: i.author });
