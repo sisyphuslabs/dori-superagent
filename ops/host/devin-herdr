@@ -86,6 +86,20 @@ case "$cur" in
   *) say "${term} 에서 다른 프로그램(${cur})이 돌고 있어서 건드리지 않을게." >&2; exit 0 ;;
 esac
 
+# 재부팅 직후엔 인터넷이 늦게 붙는다. 그때 devin 을 켜면 모델 목록을 못 받아 기본 모델로 뜨고
+# /model 로도 못 바꾼다(2026-11-29). 서버에 닿을 때까지 최대 NET_WAIT 초 기다린다.
+NET_WAIT="${DEVIN_HERDR_NET_WAIT:-180}"
+start=$SECONDS
+until [ "$(curl -s -o /dev/null -w '%{http_code}' -m 3 https://server.codeium.com/ 2>/dev/null)" != "000" ]; do
+  if [ $((SECONDS - start)) -ge "$NET_WAIT" ]; then
+    say "인터넷을 ${NET_WAIT}초 기다렸는데 안 붙어서 그냥 띄울게." >&2
+    break
+  fi
+  sleep 2
+done
+waited=$((SECONDS - start))
+[ "$waited" -gt 0 ] && say "인터넷 기다림: ${waited}초."
+
 say "${term} 에 devin 을 띄울게."
 env -u HC_TERMINAL_ID -u HC_SCOPE "$HC" send "$term" "cd '$DIR' && $CMD" >/dev/null 2>&1 || true
 # 재부팅 후에도 빈 셸로 남도록 keep 을 확인해 둔다.
