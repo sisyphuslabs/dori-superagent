@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Deps } from "./harness.ts";
 import { chatLanes } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
+import { liveBranchPass } from "./live-repo.ts";
 import { readyClosePass } from "./ready-close.ts";
 import { RESERVED_KEYS, type Lane } from "./store-types.ts";
 import { backupLane } from "./watchdog.ts";
@@ -155,6 +156,8 @@ export async function runHardLimit(
     try {
       for (const e of await hardLimitPass(d, { ...opts, log }))
         log(`HARD_TIMEOUT ${[e.pane, e.action].filter(Boolean).join(" ")}${e.detail ? `: ${e.detail}` : ""}`);
+      const branch = await liveBranchPass(d);
+      if (branch) log(`LIVE_BRANCH ${branch}`);
       for (const e of await readyClosePass(d))
         log(`READY_CLOSE ${e.key} ${e.action}${e.detail ? `: ${e.detail}` : ""}`);
     } catch (e) {

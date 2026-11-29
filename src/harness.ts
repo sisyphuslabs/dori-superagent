@@ -92,7 +92,7 @@ export const chatLanes = (storeRoot: string): readonly string[] => {
   return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : [];
 };
 
-const configKey = (storeRoot: string, key: string): unknown => {
+export const configKey = (storeRoot: string, key: string): unknown => {
   try {
     const raw: unknown = JSON.parse(readFileSync(join(storeRoot, "config.json"), "utf8"));
     return typeof raw === "object" && raw !== null ? Reflect.get(raw, key) : undefined;

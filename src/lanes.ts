@@ -8,6 +8,7 @@ import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
 import { openSession } from "./runtime/types.ts";
+import { isolateLane } from "./live-repo.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
 import { DEFAULT_BUDGET_MIN } from "./watchdog-rules.ts";
 
@@ -29,7 +30,7 @@ export async function startLane(
   const existing = d.store.lane(key);
   if (existing && existing.status !== "done" && existing.status !== "lost")
     throw new Refusal(`lane ${key} is already open in ${refText(existing.sessionRef)}`);
-  const cwd = resolve(opts.cwd ?? process.cwd());
+  let cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
@@ -39,8 +40,9 @@ export async function startLane(
   // again on every open (14 copies of them, 2026-11-18).
   const body = readFileSync(briefFile, "utf8");
   const cut = body.indexOf(FOOTER_MARK);
-  const original = (cut < 0 ? body : body.slice(0, cut)).trimEnd();
-  await Bun.write(briefPath, `${original}\n\n${footer}`);
+  const isolated = await isolateLane(d, key, (cut < 0 ? body : body.slice(0, cut)).trimEnd(), cwd);
+  cwd = isolated.cwd;
+  await Bun.write(briefPath, `${isolated.text}\n\n${footer}`);
 
   // The group is the caller's own when it runs in a session of the selected runtime (a lane opened from the lead's
   // workspace stays there); otherwise herdr gets a new "dori" workspace and hc this home's group label.
