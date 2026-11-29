@@ -132,7 +132,7 @@ export async function ready(
   return sent;
 }
 
-export async function done(d: Deps, key: string): Promise<void> {
+export async function done(d: Deps, key: string, by = "lead"): Promise<void> {
   const lane = d.store.lane(key);
   if (!lane) throw new Refusal(`no lane ${key}`);
   if (lane.status !== "ready") throw new Refusal(`lane ${key} is ${lane.status}, not ready: no final answer recorded`);
@@ -142,7 +142,7 @@ export async function done(d: Deps, key: string): Promise<void> {
     throw new Refusal(`lane ${key} pane is ${st}; let it finish first`);
   if (st !== "gone") await rt.close(lane.sessionRef);
   lane.status = "done";
-  lane.log.push({ at: d.now(), kind: "done", text: "closed by lead" });
+  lane.log.push({ at: d.now(), kind: "done", text: `closed by ${by}` });
   d.store.saveLane(lane);
   const chat = chatLanes(d.store.root);
   const open = d.store
