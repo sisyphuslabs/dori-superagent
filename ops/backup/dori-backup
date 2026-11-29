@@ -21,12 +21,18 @@ cp ~/Library/LaunchAgents/com.dori.*.plist ~/Library/LaunchAgents/com.jib.devin-
 [ -f "$HOME/.local/bin/dori-skill" ] && cp -L "$HOME/.local/bin/dori-skill" "$DEST/repo-local/"
 [ -f "$HOME/.config/devin/AGENTS.md" ] && cp "$HOME/.config/devin/AGENTS.md" "$DEST/repo-local/devin-AGENTS.md"
 [ -f "$HOME/.config/devin/hooks/jib-rules" ] && cp "$HOME/.config/devin/hooks/jib-rules" "$DEST/repo-local/devin-hook-jib-rules"
+# 메뉴바 사용량 앱(UsageBar) 소스: git 에 기록된 파일만(빌드 찌꺼기·옛 백업 폴더 제외).
+UB="$HOME/Desktop/아빠/omo/usage-bar"
+if [ -d "$UB/.git" ]; then
+  mkdir -p "$DEST/usage-bar" && git -C "$UB" ls-files -z | rsync -a --from0 --files-from=- "$UB/" "$DEST/usage-bar/"
+fi
 cat > "$DEST/README.md" <<'MD'
 # 슈퍼도리 백업 (비공개)
 Mac 에만 있던 것. 비밀 값(토큰)은 없다 — 다시 발급해서 `~/.dori-superagent/secrets/` 에 넣는다.
 - `dori-home/` → `~/.dori-superagent/` (config.json, decisions.md, roles.json, briefs/, backlog/, lanes/)
 - `LaunchAgents/` → `~/Library/LaunchAgents/` (복구 뒤 `launchctl bootstrap gui/$(id -u) <plist>`)
 - `repo-local/HANDOVER.md` → `~/dori-superagent/HANDOVER.md`, `repo-local/dori-skill` → `~/.local/bin/dori-skill`, `repo-local/devin-AGENTS.md` → `~/.config/devin/AGENTS.md`
+- `usage-bar/` → `~/Desktop/아빠/omo/usage-bar` (메뉴바 사용량 앱 소스, 빌드: `swift build -c release --product UsageBarApp`)
 코드는 vpffl5854-alt/dori-superagent (브랜치 discord-lane-answer).
 MD
 
