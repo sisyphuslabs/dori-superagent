@@ -69,6 +69,15 @@ test("english prose that mentions an error is not an error", () => {
   expect(diagnose(screen)).toBeNull();
 });
 
+test("the app's own tip line about rate limits is not an error", () => {
+  const screen = [
+    " • Working (8s)",
+    " Tip: Hit a rate limit, switch accounts. Wrong org, switch again.",
+    " ✓ bun test  702 pass",
+  ].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
 test("an error that scrolled above the last lines is history, not a diagnosis", () => {
   const screen = ["429 Too Many Requests", ...Array.from({ length: 20 }, (_, i) => `step ${i} ok`)].join("\n");
   expect(diagnose(screen)).toBeNull();
