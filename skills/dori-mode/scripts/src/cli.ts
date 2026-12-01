@@ -156,6 +156,8 @@ const flags = parseArgs({
     pick: { type: "string" },
     script: { type: "string" },
     "no-send": { type: "boolean" },
+    queue: { type: "boolean" },
+    reply: { type: "string" },
     auto: { type: "boolean" },
     heal: { type: "boolean" },
     report: { type: "boolean" },

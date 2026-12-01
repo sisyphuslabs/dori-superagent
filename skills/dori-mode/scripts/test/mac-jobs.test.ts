@@ -56,6 +56,13 @@ test("a spoken request queues as a goal for 맥손", () => {
   expect(dequeue(c)).toEqual({ id: "m1", goal: "계산기로 6 곱하기 7", send: true });
 });
 
+test("a request from a 도리톡 room keeps the command its result goes back to", () => {
+  const c = cfg();
+  const job = { id: "m2", goal: "화면 보여줘", send: true, reply: ["doritalk-say", "--as", "m_x"] };
+  enqueue(c, job);
+  expect(dequeue(c)).toEqual(job);
+});
+
 test("any step in a macOS permission prompt or System Settings waits for 도리방, even 허용 or 확인", async () => {
   const c = cfg();
   expect(await submit(c, { app: "UserNotificationCenter", steps: ["허용"] }, false, false, {})).toBe("held");

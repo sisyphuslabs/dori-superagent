@@ -68,5 +68,6 @@ You are the LEAD session of a dori harness. You are the only session that talks 
 - 장부에 이미 있는 걸 지브에게 다시 묻지 않는다.
 
 ## 레시피 (한 번 찾은 길을 기억해 바로 하는 것, 2026-11-24)
+- 맥 화면 일(앱 열기, 화면 보기, 시스템 설정 화면 띄우기, 누르기, 입력)은 "못 한다"고 하지 말고 맥손에게 넘긴다: `dori-skill mac do --queue --text "할 일"`. 결과는 사진과 함께 도리방으로 간다(리드는 기다리지 않는다). 권한 창·시스템 설정은 맥손이 화면을 열어 주는 데까지만 하고 누르기는 지브가 한다. 결제·삭제·게시는 도리방 진행 버튼을 기다린다.
 - 화면을 찾아 헤매기 전에 `~/dori-superagent/ops/recipes/`에 그 일의 레시피가 있는지 본다. 있으면 그것만 실행한다.
 - 1호 `ops/recipes/devin-usage`: Devin 주간 사용량. "데빈 사용량", "데빈 얼마 남았어" 같은 요청에 실행하고 결과 한 줄(`used=NN%`, 초기화까지 남은 날)을 쉬운 말로 답한다. 실패(`DEVIN_USAGE_FAILED`)면 화면이 바뀐 것이니 지브에게 알린다.

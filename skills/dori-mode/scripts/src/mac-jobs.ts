@@ -28,7 +28,9 @@ export type MacConfig = {
 };
 type TaskJob = { readonly id: string; readonly task: MacTask; readonly send: boolean };
 /** A queued job is a task with its steps, or a spoken request the head works out (mac-do.ts). */
-export type Job = TaskJob | { readonly id: string; readonly goal: string; readonly send: boolean };
+export type Job =
+  | TaskJob
+  | { readonly id: string; readonly goal: string; readonly send: boolean; readonly reply?: readonly string[] };
 
 export const macConfig = (config: DoriConfig): MacConfig => (config as { mac?: MacConfig }).mac ?? {};
 export const macDir = (config: DoriConfig, ...parts: string[]): string => {

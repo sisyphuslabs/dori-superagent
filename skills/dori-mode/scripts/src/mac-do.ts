@@ -169,7 +169,27 @@ export const goalReport = (goal: string, g: GoalResult & { replayed: boolean }):
     ...(g.ok && g.recipe ? ["다음엔 이 순서를 그대로 해요 (모델 없이)"] : []),
   ].join("\n");
 
-export const doAndReport = async (config: DoriConfig, id: string, goal: string, send: boolean): Promise<boolean> => {
+/** Hands the result to the asker's own command too (`reply`, e.g. doritalk-say for a 도리톡 room): `… [--photo F] "<text>"`. */
+const replyWith = async (
+  reply: readonly string[] | undefined,
+  text: string,
+  photo?: Uint8Array<ArrayBuffer>,
+): Promise<void> => {
+  if (!reply?.length) return;
+  const file = photo ? join(tmpdir(), `mac-reply-${Date.now()}.png`) : undefined;
+  if (file && photo) writeFileSync(file, photo);
+  const r = await run([...reply, ...(file ? ["--photo", file] : []), text], { timeoutMs: 60_000 });
+  if (file) rmSync(file, { force: true });
+  if (r.code !== 0) console.log(`MAC_REPLY_FAILED ${r.code} ${(r.err || r.out).slice(0, 160)}`);
+};
+
+export const doAndReport = async (
+  config: DoriConfig,
+  id: string,
+  goal: string,
+  send: boolean,
+  reply?: readonly string[],
+): Promise<boolean> => {
   const bot = send ? dorichatBot(config) : undefined;
   const chatId = bot?.cfg.chatId;
   const quick = parseQuick(goal);
@@ -178,6 +198,7 @@ export const doAndReport = async (config: DoriConfig, id: string, goal: string, 
     console.log(`MAC_QUICK ${id} ${quick.kind} ok=${q.ok} ${q.text}`);
     if (bot && chatId)
       await (q.photo ? bot.tg.sendPhoto({ chatId }, q.photo, "screen.jpg", q.text) : bot.tg.send({ chatId }, q.text));
+    await replyWith(reply, q.text, q.photo);
     return q.ok;
   }
   const g = await doGoal(config, goal);
@@ -197,5 +218,6 @@ export const doAndReport = async (config: DoriConfig, id: string, goal: string, 
     if (g.after) await bot.tg.sendPhoto({ chatId }, g.after, "after.png", text);
     else await bot.tg.send({ chatId }, text);
   }
+  await replyWith(reply, text, g.after);
   return g.ok;
 };

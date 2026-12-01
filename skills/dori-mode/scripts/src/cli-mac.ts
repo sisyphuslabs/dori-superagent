@@ -108,7 +108,8 @@ const serve = async (config: DoriConfig): Promise<never> => {
         }
       }
       const job = isStopped(config) ? undefined : dequeue(config);
-      if (job) await ("goal" in job ? doAndReport(config, job.id, job.goal, job.send) : runAndReport(config, job));
+      if (job)
+        await ("goal" in job ? doAndReport(config, job.id, job.goal, job.send, job.reply) : runAndReport(config, job));
       else if (Date.now() >= nextTest) {
         nextTest = Date.now() + 3_600_000;
         await selftest(config, true);
@@ -139,11 +140,14 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
   if (sub === "do") {
     const goal = opt("text") ?? die('do needs --text "맥에서 할 일"');
     const id = newId();
-    if (!inHerdr()) {
-      enqueue(config, { id, goal, send });
+    // --queue: hand it to the 맥손 tab even from a Herdr terminal (the lead must not stand still for minutes).
+    // --reply "cmd args": the result also goes to that command, e.g. "doritalk-say --as m_x" for a 도리톡 room.
+    const reply = opt("reply")?.split(/\s+/).filter(Boolean);
+    if (!inHerdr() || values["queue"] === true) {
+      enqueue(config, { id, goal, send, ...(reply?.length ? { reply } : {}) });
       return void console.log(`MAC_QUEUED ${id}`);
     }
-    if (!(await doAndReport(config, id, goal, send))) process.exitCode = 1;
+    if (!(await doAndReport(config, id, goal, send, reply))) process.exitCode = 1;
     return;
   }
   if (sub === "recipe" && a === "save" && b) {
@@ -175,7 +179,7 @@ const mac: Command = async ({ positionals, opt, values, config }) => {
   if (sub === "selftest") return selftest(config, values["report"] === true);
   if (sub === "serve") return serve(config);
   die(
-    "mac windows | look --app A | do --text G | press --app A --steps S [--expect V] [--no-send] | recipe save|run N | recipe list | stop | resume | approve|drop ID | selftest [--report] | serve",
+    "mac windows | look --app A | do --text G [--queue] [--reply CMD] | press --app A --steps S [--expect V] [--no-send] | recipe save|run N | recipe list | stop | resume | approve|drop ID | selftest [--report] | serve",
   );
 };
 
