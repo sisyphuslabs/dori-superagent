@@ -51,12 +51,18 @@ if [ -n "$UB_LIST" ]; then
   rsync -a --from0 --files-from="$UB_LIST" "$UB/" "$DEST/usage-bar/" || stop "usage-bar 파일을 복사할 수 없어요: $UB"
   rm -f "$UB_LIST"
 fi
+# 도리톡 코드(아직 원격 저장소 없음): git 에 기록된 파일만.
+DT="$HOME/Desktop/아빠/devin/doritalk"
+if [ -d "$DT/.git" ]; then
+  mkdir -p "$DEST/doritalk" && git -C "$DT" ls-files -z | rsync -a --from0 --files-from=- "$DT/" "$DEST/doritalk/"
+fi
 cat > "$DEST/README.md" <<'MD'
 # 슈퍼도리 백업 (비공개)
 Mac 에만 있던 것. 비밀 값(토큰)은 없다 — 다시 발급해서 `~/.dori-superagent/secrets/` 에 넣는다.
 - `dori-home/` → `~/.dori-superagent/` (config.json, decisions.md, roles.json, briefs/, backlog/, lanes/)
 - `LaunchAgents/` → `~/Library/LaunchAgents/` (복구 뒤 `launchctl bootstrap gui/$(id -u) <plist>`)
 - `repo-local/HANDOVER.md` → `~/dori-superagent/HANDOVER.md`, `repo-local/dori-skill` → `~/.local/bin/dori-skill`, `repo-local/devin-AGENTS.md` → `~/.config/devin/AGENTS.md`
+- `doritalk/` → `~/Desktop/아빠/devin/doritalk` (도리톡 코드, 배포: `cd worker && npx wrangler@4 deploy`)
 - `usage-bar/` → `~/Desktop/아빠/omo/usage-bar` (메뉴바 사용량 앱 소스, 빌드: `swift build -c release --product UsageBarApp`)
 코드는 vpffl5854-alt/dori-superagent (브랜치 discord-lane-answer).
 MD
