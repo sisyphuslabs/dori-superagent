@@ -17,6 +17,7 @@ import { rememberText } from "./decisions.ts";
 import { parseMacPress, stopWord } from "./mac.ts";
 import { macGoal } from "./mac-brain.ts";
 import { parseConsentPress, recordDecision } from "./mac-consent.ts";
+import { keepSealed, parseSealed } from "./mac-password.ts";
 import { decidePending, enqueue, newId, stopPath } from "./mac-jobs.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
@@ -26,7 +27,7 @@ import { run } from "./run.ts";
 
 type Update = {
   update_id: number;
-  message?: { chat: { id: number }; from?: { id: number }; text?: string };
+  message?: { chat: { id: number }; from?: { id: number }; text?: string; web_app_data?: { data?: string } };
   callback_query?: {
     id: string;
     from: { id: number };
@@ -154,6 +155,12 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
     return;
   }
   const m = u.message;
+  // The sealed Mac password from the 🔐 page (mac-password.ts): kept for the waiting task, never logged.
+  const sealed = m?.from?.id === cfg.ownerId ? parseSealed(m?.web_app_data?.data) : undefined;
+  if (sealed) {
+    keepSealed(config, sealed);
+    return void console.log(`DORICHAT_PASSWORD ${sealed.id}`);
+  }
   if (!m?.text || m.from?.id !== cfg.ownerId) return;
   if (m.text.trim() === "/start") return;
   const sw = stopWord(m.text);

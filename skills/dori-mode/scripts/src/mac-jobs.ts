@@ -29,6 +29,8 @@ export type MacConfig = {
   readonly settingsFree?: boolean;
   /** How long a task waits for the owner to type the Mac password (ms, 5 min by default). */
   readonly passwordWaitMs?: number;
+  /** The page inside Telegram where the owner types the Mac password (mac-password.ts). */
+  readonly passwordPage?: string;
 };
 type TaskJob = { readonly id: string; readonly task: MacTask; readonly send: boolean };
 /** A queued job is a task with its steps, or a spoken request the head works out (mac-do.ts). */
