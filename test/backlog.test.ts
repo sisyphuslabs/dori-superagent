@@ -26,6 +26,17 @@ describe("backlog", () => {
     expect(readFileSync(item.brief, "utf8")).toBe("Do the thing.");
     expect(() => add("ok-id")).toThrow("already open");
 
+    // The daily hunt re-registers the same issue every morning. A closed verdict must not be thrown away silently:
+    // done/dropped refuse too, and only --reopen brings the item back with its earlier log kept.
+    backlogDrop(d, "ok-id", "not reproducible");
+    expect(() => add("ok-id")).toThrow("is dropped; pass --reopen to bring it back");
+    expect(d.store.item("ok-id")!.status).toBe("dropped");
+    const reopened = backlogAdd(d, "ok-id", brief, { reopen: true });
+    expect(reopened.status).toBe("open");
+    expect(reopened.log.map((e) => e.kind)).toEqual(["add", "drop", "add", "reopen"]);
+    expect(reopened.log.some((e) => e.text.includes("not reproducible"))).toBe(true);
+    expect(reopened.log.at(-1)?.text).toContain("(전: dropped)");
+
     add("needs-q", { decision: "ship to all users?" });
     backlogDecide(d, "needs-q", "yes, behind a flag");
     const decided = d.store.item("needs-q")!;

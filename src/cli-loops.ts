@@ -120,6 +120,7 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
       ...(cwd !== undefined ? { cwd } : {}),
       ...(decision !== undefined ? { decision } : {}),
       ...(p !== undefined ? { priority: Number(p) } : {}),
+      ...(a.flags.has("reopen") ? { reopen: true } : {}),
     });
     console.log(`ADDED ${item.id} p${item.priority}${item.decision ? " (needs decision)" : ""}`);
   } else if (x === "list" || x === undefined) {

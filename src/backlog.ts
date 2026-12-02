@@ -16,7 +16,7 @@ export function backlogAdd(
   d: Deps,
   id: string,
   briefFile: string,
-  opts: { title?: string; priority?: number; cwd?: string; decision?: string; source?: string } = {},
+  opts: { title?: string; priority?: number; cwd?: string; decision?: string; source?: string; reopen?: boolean } = {},
 ): Item {
   if (!KEY_RE.test(id)) throw new Refusal(`item id must match ${KEY_RE} (it becomes the lane key)`);
   const reserved = reservedKey(id);
@@ -31,6 +31,9 @@ export function backlogAdd(
   const old = d.store.item(id);
   if (old && (old.status === "open" || old.status === "running"))
     throw new Refusal(`item ${id} is already ${old.status}`);
+  // A closed item is not silently reopened: the daily hunt re-registers the same issue every day, and a done/dropped
+  // verdict would be thrown away each morning. Reopening is explicit (--reopen) and keeps the old log for the reason.
+  if (old && !opts.reopen) throw new Refusal(`item ${id} is ${old.status}; pass --reopen to bring it back`);
   copyFileSync(briefFile, d.store.itemBrief(id));
   const now = d.now();
   const item: Item = {
@@ -43,11 +46,13 @@ export function backlogAdd(
     attempts: 0,
     createdAt: now,
     updatedAt: now,
-    log: [],
+    // A reopened item keeps what the earlier run learned (verdicts, evidence) instead of starting blank.
+    log: old ? [...old.log] : [],
     ...(opts.decision ? { decision: opts.decision } : {}),
     ...(opts.source ? { source: opts.source } : {}),
   };
   log(d, item, "add", opts.source ?? briefFile);
+  if (old) log(d, item, "reopen", `다시 열었어요(전: ${old.status})`);
   return item;
 }
 
