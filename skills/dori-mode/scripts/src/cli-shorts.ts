@@ -192,7 +192,9 @@ const finish = async (cfg: ShortsConfig, paths: ReturnType<typeof shortsPaths>, 
   console.log(`SHORTS_UPLOADED ${up.url} privacy=${up.privacy}`);
   if (out)
     await out.text(
-      `유튜브에 ${up.privacy === "private" ? "비공개로" : up.privacy} 올렸어: ${up.url}\n(AI 생성 표시·위키백과 출처 포함. 공개는 유튜브 스튜디오에서)`,
+      up.privacy === "public"
+        ? `유튜브에 공개로 올렸어: ${up.url}\n(AI 생성 표시·위키백과 출처 포함)`
+        : `유튜브에 ${up.privacy === "private" ? "비공개로" : up.privacy} 올렸어: ${up.url}\n(AI 생성 표시·위키백과 출처 포함. 공개는 유튜브 스튜디오에서)`,
     );
 };
 
