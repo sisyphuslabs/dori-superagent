@@ -130,3 +130,22 @@ test("the finished video goes to Telegram as one multipart sendVideo with the ch
   expect((form.get("video") as File).name).toBe("a.mp4");
   expect((form.get("video") as File).size).toBe(3);
 });
+
+test("a PDF goes to Telegram as a sendDocument with its name, PDF type and caption", async () => {
+  const { Telegram } = await import("../src/messenger/telegram.ts");
+  const seen: { url: string; form: FormData }[] = [];
+  const http = async (req: { url: string; body?: unknown }) => {
+    seen.push({ url: req.url, form: req.body as FormData });
+    return { status: 200, headers: {}, body: '{"ok":true,"result":{"message_id":78}}' };
+  };
+  const tg = new Telegram(http, { now: () => 0, sleep: async () => {} }, "TOKEN", "https://tg.test");
+  expect(await tg.sendDocument({ chatId: "-100" }, new Uint8Array([1, 2]), "안내서.pdf", "[Devin] 여행")).toBe(78);
+  expect(seen[0]?.url).toBe("https://tg.test/botTOKEN/sendDocument");
+  const doc = seen[0]!.form.get("document") as File;
+  expect([doc.name, doc.type, doc.size, seen[0]!.form.get("caption")]).toEqual([
+    "안내서.pdf",
+    "application/pdf",
+    2,
+    "[Devin] 여행",
+  ]);
+});

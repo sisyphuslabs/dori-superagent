@@ -78,6 +78,12 @@ export class Telegram {
     return this.upload("sendPhoto", "photo", new Blob([bytes], { type: "image/png" }), filename, t, caption);
   }
 
+  /** Uploads any file (a PDF, a document) as a Telegram document; bots may send up to 50 MB. */
+  sendDocument(t: TgTarget, bytes: Uint8Array<ArrayBuffer>, filename: string, caption = ""): Promise<number> {
+    const type = filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream";
+    return this.upload("sendDocument", "document", new Blob([bytes], { type }), filename, t, caption);
+  }
+
   private async upload(
     method: string,
     field: string,

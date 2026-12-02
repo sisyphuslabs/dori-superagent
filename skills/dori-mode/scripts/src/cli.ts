@@ -84,6 +84,7 @@ const USAGE = `dori <command> [options]
   decide --text T [--source S]         add a standing decision of the owner's to the ledger every pane reads
   decisions                            print the decision ledger
   notify --level now|later --text T    an alert: now = 도리방 at once, later = in the next morning briefing
+         [--file F]                    (now) send F (e.g. a PDF) to 도리방 with the text as caption
   mac windows | look --app A          Mac windows, or one app's controls by name (OmO desktop engine, inside Herdr)
   mac do --text "계산기로 6 곱하기 7" [--no-send]
                                        a spoken request: DeepSeek picks one action at a time from the controls by name,
