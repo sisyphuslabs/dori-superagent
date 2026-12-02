@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { need, one, USAGE, type Args } from "./cli-args.ts";
 import { shq } from "./delivery.ts";
 import { prompt, promptsDir, type Deps } from "./harness.ts";
+import { leadAgentCommand } from "./lead-command.ts";
 import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
+import { cleanupRollback, hasRollback, rollbackLaneKeys } from "./migrate-rollback.ts";
 import { swapAgent, swapLoop } from "./migrate-swap.ts";
 import { refText } from "./refs.ts";
-import type { RuntimeKind, SessionRef } from "./runtime/types.ts";
+import type { SessionRef } from "./runtime/types.ts";
 import {
   createJournal,
   lockMigration,
@@ -18,7 +19,7 @@ import {
 } from "./store-journal.ts";
 import type { Lane, Role } from "./store-types.ts";
 
-export type Target = { readonly lane?: string; readonly role?: Role; readonly all?: boolean };
+import { validateTarget, type Target } from "./migrate-target.ts";
 
 const AGENT_ROLES: readonly Role[] = ["lead", "duty"];
 const LOOP_ROLES: readonly Role[] = ["duty-loop", "hourly-loop"];
@@ -26,7 +27,7 @@ const isOpen = (l: Lane): boolean => l.status !== "done" && l.status !== "lost";
 
 function laneSubject(d: Deps, key: string): Subject {
   const lane = d.store.lane(key);
-  if (!lane || !isOpen(lane)) throw new Refusal(`no open lane ${key}`);
+  if (!lane) throw new Refusal(`no lane ${key}`);
   const kickoff = (brief: string) => `Read your brief at ${brief} and execute it. Your lane key is ${key}.`;
   const save = (change: (l: Lane) => Lane): void => d.store.saveLane(change(d.store.lane(key) as Lane));
   return {
@@ -45,7 +46,9 @@ function laneSubject(d: Deps, key: string): Subject {
       cwd: lane.cwd,
       env: { DORI_LANE: key, DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
+      ...(lane.space === undefined ? {} : { space: lane.space }),
     }),
+    current: () => d.store.lane(key)?.sessionRef,
     command: (brief) => `${d.agentCmd} ${shq(kickoff(brief))}`,
     setHold: (on) => save(({ migration: _, ...l }) => (on ? { ...l, migration: true } : l)),
     switchTo: (ref) =>
@@ -53,24 +56,29 @@ function laneSubject(d: Deps, key: string): Subject {
   };
 }
 
-function roleSubject(d: Deps, role: Role, from: SessionRef): Subject {
+function roleSubject(d: Deps, role: Role, from: SessionRef, opts: MigrateOpts): Subject {
   const name = role === "lead" ? "lead.md" : "duty.md";
+  const cwd = opts.cwd ?? process.cwd();
+  // Opt-in per-lead command (e.g. --model ...:high); Duty and every other role keep the shared command.
+  const cmd = role === "lead" ? leadAgentCommand(d.agentCmd) : d.agentCmd;
   return {
     name: role,
     kind: "role",
     from,
-    cwd: process.cwd(),
+    cwd,
     brief: () => readFileSync(join(promptsDir(), name), "utf8").replaceAll("{{dori}}", d.doriCmd),
     logTail: [],
     spec: (group) => ({
       name: role === "lead" ? "dori" : "duty",
       role,
       container: "tab",
-      cwd: process.cwd(),
+      cwd,
       env: role === "lead" ? {} : { DORI_HOME: d.store.root },
       ...(group === undefined ? {} : { group }),
+      ...(opts.space === undefined ? {} : { space: opts.space }),
     }),
-    command: (brief) => `${d.agentCmd} --append-system-prompt ${shq(brief)}`,
+    current: () => d.store.roles()[role],
+    command: (brief) => `${cmd} --append-system-prompt ${shq(brief)}`,
     setHold: () => {},
     switchTo: (ref) => d.store.setRole(role, ref),
   };
@@ -91,7 +99,17 @@ async function agentSession(d: Deps, s: Subject, j: MigrateJournal | undefined, 
   let resume: string | undefined;
   if (j === undefined) {
     if (opts.resume) resume = await resumeCommand(d, s);
-    j = { name: s.name, kind: s.kind, phase: "hold", from: s.from, to: opts.to, at: d.now() };
+    j = {
+      name: s.name,
+      kind: s.kind,
+      phase: "hold",
+      from: s.from,
+      to: opts.to,
+      at: d.now(),
+      ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+      ...(opts.space === undefined ? {} : { space: opts.space }),
+      ...(opts.requireModel === undefined ? {} : { requireModel: opts.requireModel }),
+    };
     if (!createJournal(d.store.root, j)) throw new Refusal(`another dori migrate of ${s.name} is running`);
     s.setHold(true);
   }
@@ -109,32 +127,78 @@ async function agentSession(d: Deps, s: Subject, j: MigrateJournal | undefined, 
   return swapAgent(d, s, j, resume ?? s.command(j.briefPath ?? ""), opts);
 }
 
-async function migrateName(d: Deps, name: string, from: SessionRef, opts: MigrateOpts, sub: () => Subject) {
+async function migrateName(
+  d: Deps,
+  name: string,
+  from: SessionRef,
+  opts: MigrateOpts,
+  sub: (opts: MigrateOpts) => Subject,
+) {
   const j = readJournal(d.store.root, name);
   if (j !== undefined && j.to !== opts.to)
     throw new Refusal(`a migration of ${name} is in progress toward ${j.to}; finish it with --to ${j.to}`);
-  if (j === undefined && from.runtime === opts.to) {
-    opts.log(`SKIP ${name} already on ${opts.to}`);
+  // A retry reuses the placement and model the first run recorded; a conflicting flag is refused, never silently applied.
+  for (const key of ["cwd", "space", "requireModel"] as const) {
+    const was = opts[key];
+    const now = j?.[key];
+    if (j !== undefined && was !== undefined && was !== now)
+      throw new Refusal(
+        `a migration of ${name} was started with ${now === undefined ? `no ${key}` : `--${key} ${now}`}; ${was} is refused`,
+      );
+  }
+  const effective: MigrateOpts = {
+    ...opts,
+    ...(j?.cwd === undefined ? {} : { cwd: j.cwd }),
+    ...(j?.space === undefined ? {} : { space: j.space }),
+    ...(j?.requireModel === undefined ? {} : { requireModel: j.requireModel }),
+  };
+  const done = await cleanupRollback(d, name, j, effective, sub);
+  if (done !== undefined) return done;
+  // A same-runtime move is still a move when it changes the directory, the Doriterm space or the model gate.
+  if (
+    j === undefined &&
+    from.runtime === effective.to &&
+    effective.cwd === undefined &&
+    effective.space === undefined &&
+    effective.requireModel === undefined
+  ) {
+    effective.log(`SKIP ${name} already on ${effective.to}`);
     return 0;
   }
-  if (opts.dryRun) {
+  if (effective.dryRun) {
     const what = j === undefined ? `inbox entries: ${d.store.queued(from).length}` : `resume at ${j.phase}`;
-    opts.log(`PLAN ${name} ${refText(from)} -> ${opts.to} (${what})`);
+    effective.log(`PLAN ${name} ${refText(from)} -> ${effective.to} (${what})`);
     return 0;
   }
   const release = lockMigration(d.store.root, name, d.now());
   if (!release) throw new Refusal(`another dori migrate of ${name} is running`);
   try {
     if (LOOP_ROLES.includes(name as Role))
-      return await swapLoop(d, name as Role, j ?? fresh(d, name, from, opts), process.cwd(), opts);
-    return await agentSession(d, sub(), j, opts);
+      return await swapLoop(
+        d,
+        name as Role,
+        j ?? fresh(d, name, from, effective),
+        effective.cwd ?? process.cwd(),
+        effective,
+      );
+    return await agentSession(d, sub(effective), j, effective);
   } finally {
     release();
   }
 }
 
 function fresh(d: Deps, name: string, from: SessionRef, opts: MigrateOpts): MigrateJournal {
-  const j: MigrateJournal = { name, kind: "role", phase: "hold", from, to: opts.to, at: d.now() };
+  const j: MigrateJournal = {
+    name,
+    kind: "role",
+    phase: "hold",
+    from,
+    to: opts.to,
+    at: d.now(),
+    ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+    ...(opts.space === undefined ? {} : { space: opts.space }),
+    ...(opts.requireModel === undefined ? {} : { requireModel: opts.requireModel }),
+  };
   if (!createJournal(d.store.root, j)) throw new Refusal(`another dori migrate of ${name} is running`);
   return j;
 }
@@ -144,20 +208,25 @@ function fresh(d: Deps, name: string, from: SessionRef, opts: MigrateOpts): Migr
  * and the hourly loop. Returns the exit code: 3 when any session rolled back, else 0.
  */
 export async function migrate(d: Deps, t: Target, opts: MigrateOpts): Promise<number> {
+  validateTarget(t, opts);
   const lanes = t.all
-    ? d.store
-        .lanes()
-        .filter(isOpen)
-        .map((l) => l.key)
+    ? [
+        ...new Set([
+          ...d.store
+            .lanes()
+            .filter(isOpen)
+            .map((l) => l.key),
+          ...rollbackLaneKeys(d),
+        ]),
+      ]
     : t.lane
       ? [t.lane]
       : [];
   const roles = t.all ? [...AGENT_ROLES, ...LOOP_ROLES] : t.role ? [t.role] : [];
-  if (lanes.length + roles.length === 0) throw new Refusal(`give --lane K, --role R or --all\n\n${USAGE}`);
   let code = 0;
   for (const key of lanes) {
     const lane = d.store.lane(key);
-    if (!lane || !isOpen(lane)) throw new Refusal(`no open lane ${key}`);
+    if (!lane || (!isOpen(lane) && !hasRollback(d, key))) throw new Refusal(`no open lane ${key}`);
     code = Math.max(code, await migrateName(d, key, lane.sessionRef, opts, () => laneSubject(d, key)));
   }
   for (const role of roles) {
@@ -166,34 +235,7 @@ export async function migrate(d: Deps, t: Target, opts: MigrateOpts): Promise<nu
       if (t.all) continue;
       throw new Refusal(`no ${role} session registered`);
     }
-    code = Math.max(code, await migrateName(d, role, ref, opts, () => roleSubject(d, role, ref)));
+    code = Math.max(code, await migrateName(d, role, ref, opts, (o) => roleSubject(d, role, ref, o)));
   }
   return code;
-}
-
-const KINDS: readonly RuntimeKind[] = ["herdr", "hc"];
-const ROLE_NAMES: readonly Role[] = [...AGENT_ROLES, ...LOOP_ROLES];
-
-export async function runMigrate(d: Deps, a: Args): Promise<number> {
-  const to = (one(a, "to") ?? d.choice().kind) as RuntimeKind;
-  if (!KINDS.includes(to)) throw new Refusal(`--to must be herdr or hc`);
-  const role = one(a, "role") as Role | undefined;
-  if (role !== undefined && !ROLE_NAMES.includes(role))
-    throw new Refusal(`--role must be one of ${ROLE_NAMES.join(", ")}`);
-  const wait = Number(one(a, "wait-minutes") ?? "10");
-  if (!(Number.isFinite(wait) && wait >= 0)) throw new Refusal("--wait-minutes must be a number of minutes, 0 or more");
-  const lane = one(a, "lane");
-  if (lane !== undefined) need(lane, "--lane key");
-  return migrate(
-    d,
-    { ...(lane === undefined ? {} : { lane }), ...(role === undefined ? {} : { role }), all: one(a, "all") === "true" },
-    {
-      to,
-      dryRun: one(a, "dry-run") === "true",
-      waitMinutes: wait,
-      resume: one(a, "resume") === "true",
-      sleep: Bun.sleep,
-      log: console.log,
-    },
-  );
 }

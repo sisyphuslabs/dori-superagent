@@ -14,9 +14,10 @@ export async function startLane(
   d: Deps,
   key: string,
   briefFile: string,
-  opts: { cwd?: string; group?: string } = {},
+  opts: { cwd?: string; group?: string; space?: string } = {},
 ): Promise<Lane> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
+  if (opts.space !== undefined && opts.space.trim() === "") throw new Refusal("--space needs a non-empty name");
   const reserved = reservedKey(key);
   if (reserved) throw new Refusal(reserved);
   const existing = d.store.lane(key);
@@ -41,7 +42,15 @@ export async function startLane(
   const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
   const ref = await openSession(
     rt,
-    { name: key, role: "lane", container: "tab", cwd, env: { DORI_LANE: key, DORI_HOME: d.store.root }, group },
+    {
+      name: key,
+      role: "lane",
+      container: "tab",
+      cwd,
+      env: { DORI_LANE: key, DORI_HOME: d.store.root },
+      group,
+      ...(opts.space === undefined ? {} : { space: opts.space }),
+    },
     `${d.agentCmd} ${shq(kickoff)}`,
   );
 
@@ -53,6 +62,7 @@ export async function startLane(
     tabId: ref.container ?? "",
     brief: briefPath,
     cwd,
+    ...(opts.space === undefined ? {} : { space: opts.space }),
     status: "working",
     createdAt: now,
     lastActivityAt: now,

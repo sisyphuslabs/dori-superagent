@@ -79,7 +79,7 @@ export async function create(cli: HerdrCli, spec: CreateSpec): Promise<SessionRe
 
 /** Starts the command line in the pane's shell. */
 export async function start(cli: HerdrCli, paneId: string, command: string): Promise<void> {
-  await cli.call(["pane", "run", paneId, command]);
+  await cli.call(["pane", "run", paneId, command], { redact: command });
 }
 
 /** `pane list`, keeping only the panes of one workspace when a group is given. */

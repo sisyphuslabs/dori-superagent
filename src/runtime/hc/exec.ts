@@ -63,6 +63,16 @@ export async function hcCall(
   const result = await exec("hc", full);
   if (result.code !== 0) {
     const shown = options.redact === undefined ? full : full.map((a) => (a === options.redact ? "<text>" : a));
+    if (options.redact !== undefined) {
+      const parsed = errorOf(shown, result);
+      throw new HcError(
+        shown,
+        { code: result.code, stdout: "", stderr: "" },
+        parsed.kind,
+        undefined,
+        "output omitted for a redacted launch",
+      );
+    }
     throw errorOf(shown, result);
   }
   const text = result.stdout.trim();

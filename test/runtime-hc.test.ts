@@ -64,6 +64,15 @@ describe("create / start / createGroup", () => {
     ]);
   });
 
+  test("a space label comes after the dori labels; a spec without one keeps the argv unchanged", async () => {
+    const { fake, rt } = rig({}, SH);
+    await rt.create({ ...lane, space: "총괄" });
+    const argv = fake.calls[1]!;
+    const at = argv.indexOf("space=총괄");
+    expect(at).toBeGreaterThan(argv.indexOf("dori.lane=Lane K"));
+    expect(argv[at - 1]).toBe("--label");
+  });
+
   test("start sends the command into the shell with no status gate", async () => {
     const { fake, rt } = rig({ t1: terminal({ status: null, reported: false }) });
     await rt.start(T1, "omo --x 'a b'");
@@ -177,6 +186,18 @@ describe("probe", () => {
     expect(err).toMatchObject({ kind: "unavailable", hint: "hint for unavailable" });
   });
 
+  test("malformed foreground argv is not exact", () => {
+    const p = parseProbe({
+      address: "t1",
+      state: "live",
+      status: { state: "idle", app: "omo" },
+      pid: 11,
+      foreground: { name: "omo", argv: ["omo", "--model", null, "wanted"], pid: 11 },
+    });
+    expect(p.foregroundExact).toBeUndefined();
+    expect(p.foreground).toEqual([{ name: "omo", argv: ["omo", "--model", "wanted"], pid: 11 }]);
+  });
+
   test("parseProbe reads hc's own get shape (the live bash terminal this host has)", () => {
     const live = {
       address: "t1",
@@ -200,6 +221,7 @@ describe("probe", () => {
       cwd: "/h",
       shellInFront: true,
       foreground: [{ name: "bash", argv: ["/bin/bash"], pid: 11 }],
+      foregroundExact: true,
     });
   });
 });

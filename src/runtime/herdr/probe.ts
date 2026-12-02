@@ -62,6 +62,7 @@ export type Front = {
   readonly pgid?: number;
   readonly rootPid?: number;
   readonly processes?: readonly ForegroundProcess[];
+  readonly exact?: boolean;
 };
 
 const toProcess = (value: unknown): ForegroundProcess => {
@@ -83,12 +84,19 @@ export async function foreground(cli: HerdrCli, paneId: string, onFail: string =
     const pgid = info?.foreground_process_group_id;
     const rootPid = info?.shell_pid;
     const procs = info?.foreground_processes;
+    const exact =
+      Array.isArray(procs) &&
+      procs.every((p) => {
+        const argv = typeof p === "object" && p !== null ? (p as { argv?: unknown }).argv : undefined;
+        return Array.isArray(argv) && argv.every((a) => typeof a === "string");
+      });
     const processes = Array.isArray(procs) ? procs.map(toProcess) : undefined;
     return {
       shell: interactiveShellInFront(processes),
       ...(typeof pgid === "number" ? { pgid } : {}),
       ...(typeof rootPid === "number" ? { rootPid } : {}),
       ...(processes ? { processes } : {}),
+      ...(processes && exact ? { exact: true } : {}),
     };
   } catch (e) {
     process.stderr.write(`dori: herdr pane process-info failed for ${paneId} (${reasonOf(e)}); ${onFail}\n`);
@@ -118,12 +126,12 @@ export async function probe(cli: HerdrCli, paneId: string, screenCheck = true, o
   const front = await foreground(cli, paneId, onFail);
   return {
     status: seen,
-    ...(agent !== undefined ? { agent } : {}),
+    ...(agent !== undefined ? { agent, agentReported: true } : {}),
     ...(front.pgid !== undefined ? { pgid: front.pgid } : {}),
     ...(front.rootPid !== undefined ? { rootPid: front.rootPid } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
     shellInFront: front.shell,
-    ...(front.processes ? { foreground: front.processes } : {}),
+    ...(front.processes ? { foreground: front.processes, ...(front.exact ? { foregroundExact: true } : {}) } : {}),
   };
 }

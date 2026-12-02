@@ -87,7 +87,8 @@ hc has no workspaces, tabs or layout. Dori opens one terminal per session and la
 - `dori.group`: the home's group, the first 8 hex characters of the sha256 of the resolved `DORI_HOME` path, so two homes never share one;
 - `dori.role`: `lead`, `duty`, `duty-loop`, `hourly-loop` or `lane`;
 - `dori.name`: the session's name;
-- `dori.lane`: the lane key, on lanes only.
+- `dori.lane`: the lane key, on lanes only;
+- `space`: optional (`--space NAME` on `dori up`/`dori start`, or `dori migrate --role ... --space NAME`): the Doriterm space the terminal is shown in, made when there is none. Without it Doriterm places a terminal by the space whose folder holds its working directory, else `Home`.
 
 `hc ls --label dori.group=<g>` lists one home's sessions. The terminal also gets the session name as its hc name when no live terminal holds it, but Dori identifies a terminal by its address and labels, never by the name.
 
@@ -107,7 +108,7 @@ A bare `t7` is not a ref, because `t7` is a legal lane key: a lane named `t7` is
 ## Migrating sessions
 
 ```
-dori migrate [--to hc|herdr] (--lane K | --role lead|duty|duty-loop|hourly-loop | --all) [--dry-run] [--wait-minutes N] [--resume]
+dori migrate [--to hc|herdr] (--lane K | --role lead|duty|duty-loop|hourly-loop | --all) [--dry-run] [--wait-minutes N] [--resume] [--cwd DIR --space NAME] [--require-model MODEL]
 ```
 
 `--to` defaults to the selected runtime. `--all` takes every open lane, then lead and duty, then the duty loop and the hourly loop. For each agent session the steps are:
@@ -116,7 +117,7 @@ dori migrate [--to hc|herdr] (--lane K | --role lead|duty|duty-loop|hourly-loop 
 2. Checkpoint. The agent is asked to write a handoff checkpoint (goal, open todos, last state) to `briefs/<name>.handoff.md` and stop. Dori waits until it stops working, up to `--wait-minutes` (default 10). A `blocked` agent is asked nothing.
 3. Capture. A handoff brief `briefs/<name>.migrate-<time>.md` is written: the original brief, a `## Handoff` section with the last 20 lane log entries, the checkpoint, the last 80 screen lines and the queued messages, then the lane rules.
 4. Open. The replacement opens on the target, in this home's group on hc or a new `dori` workspace on herdr, with the agent started on the handoff brief.
-5. Verify. The replacement must report `idle` or `working` within 3 minutes.
+5. Verify. The replacement must report `idle` or `working` within 3 minutes. `--require-model M` also requires the agent process's effective `--model`, read before its prompt, to be exactly `M` before the switch; a helper process or a prompt that mentions `--model` cannot satisfy it, and an ambiguous or unreadable foreground fails closed.
 6. Move the inbox. A forward marker on the old inbox names the new session, and the old entries are merged into the new inbox. Queued entries stay queued, held entries stay held, and an entry that was typed but never submitted becomes held.
 7. Switch. The lane or role record points at the new session, and the lane keeps the old ref in `migratedFrom`.
 8. Close. The old session is closed, messages that late senders appended to the old inbox are moved over, the marker is removed, and the journal is deleted.
@@ -133,6 +134,8 @@ Each session ends with one line:
 `--resume` starts the replacement on the old agent's own session file (`omo --session <path>`) instead of a handoff brief. It is accepted only when the old session is live and `idle` or `done` and the lane has a recorded session path; otherwise it is refused and nothing moves.
 
 The two loops are plain processes with no inbox and no agent, so they skip steps 2, 3, 5 and 6. The duty loop's old session closes before the new one opens, since the lock allows one per home. The hourly loop's new session opens first, and its own lock keeps the two from running the same hour.
+
+A role migration can change the working directory and the Doriterm space too (`--role lead --cwd DIR --space NAME`); a same-runtime move is then not `SKIP`ped. It is still one role at a time: `--cwd`/`--space` are refused with `--lane` or `--all`, so project sessions keep their directory and space. `--space`/`--require-model` require an explicit `--cwd`, and the journal records `cwd`/`space`/`requireModel` so a retry reuses them and a conflicting flag is refused. A lane's `--space` is saved in its record and survives a migration. `DORI_LEAD_AGENT_CMD` overrides the command for the lead only (e.g. `omo --model chatgpt-subscription/gpt-6.2-sol:high`), in `dori up` and in a `--role lead` migration; a blank value means the shared command. Duty and every other role keep the shared command.
 
 ## Hooks and prompts
 

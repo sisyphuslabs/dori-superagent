@@ -18,6 +18,7 @@ export type Lane = {
   tabId: string;
   brief: string;
   cwd: string;
+  space?: string;
   status: LaneStatus;
   createdAt: number;
   lastActivityAt: number;

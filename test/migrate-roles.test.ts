@@ -6,27 +6,7 @@ import { migrate } from "../src/migrate.ts";
 import { refText } from "../src/refs.ts";
 import { readJournal, writeJournal } from "../src/store-journal.ts";
 import { href } from "./fake.ts";
-import { migrateWorld, OLD } from "./migrate-setup.ts";
-
-/** migrateWorld plus duty (w1:p2), the duty loop (w1:p4) and the hourly loop (w1:p5), all on herdr. */
-function rolesWorld() {
-  const m = migrateWorld();
-  m.w.addPane("w1:p2", "idle");
-  m.w.addPane("w1:p4", "shell");
-  m.w.addPane("w1:p5", "shell");
-  m.d.store.setRole("duty", href("w1:p2"));
-  m.d.store.setRole("duty-loop", href("w1:p4"));
-  m.d.store.setRole("hourly-loop", href("w1:p5"));
-  const order = () =>
-    m.w.calls.flatMap((c) =>
-      c.cmd === "hc" && c.argv[1] === "run"
-        ? [`open ${c.argv.find((a) => a.startsWith("dori.role="))}`]
-        : c.cmd === "herdr" && c.argv[1] === "close"
-          ? [`close ${c.argv[2]}`]
-          : [],
-    );
-  return { ...m, order };
-}
+import { migrateWorld, OLD, rolesWorld } from "./migrate-setup.ts";
 
 describe("dori migrate: roles and loops", () => {
   test("duty-loop: the old loop is closed before the new one opens", async () => {

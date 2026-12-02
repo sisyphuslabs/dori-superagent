@@ -21,6 +21,8 @@ export type ForegroundProcess = { readonly name: string; readonly argv: readonly
 export type Probe = {
   readonly status: AgentStatus;
   readonly agent?: string;
+  /** True only when the runtime itself reported this agent; a foreground-name fallback does not count. */
+  readonly agentReported?: boolean;
   readonly pgid?: number;
   readonly rootPid?: number;
   readonly turn?: number;
@@ -28,6 +30,8 @@ export type Probe = {
   readonly cwd?: string;
   readonly shellInFront: boolean;
   readonly foreground?: readonly ForegroundProcess[];
+  /** True only when the foreground argv has preserved argument boundaries (runtime JSON); a ps text fallback is not exact. */
+  readonly foregroundExact?: boolean;
   /** The agent's goal status read from the agent itself (omo-host: `active`, `paused`, ..., `none`); undefined = read the screen. */
   readonly goal?: string;
 };
@@ -52,6 +56,8 @@ export type CreateSpec = {
   readonly role: SessionRole;
   readonly container: "workspace-root" | "tab" | "split-below";
   readonly group?: string;
+  /** Doriterm space name (hc: the `space=` label); runtimes without spaces ignore it. */
+  readonly space?: string;
   readonly near?: SessionRef;
   /** The agent's model, for runtimes in AGENT_SESSION_KINDS; a terminal runtime gets it in the start command instead. */
   readonly model?: string;
@@ -116,21 +122,25 @@ export const parseRef: (text: string) => SessionRef | undefined = (text) => {
 };
 export const formatRef: (ref: SessionRef) => string = (ref) => `${ref.runtime}:${ref.id}`;
 /**
- * create + start in one call (the root harness path). A start that fails closes the session create just made (scope
- * "session"), so no idle shell is left behind, and rethrows the start error; a close that fails too is one stderr line.
+ * create + start in one call (the root harness path). `onCreated` runs as soon as the session exists, before its first
+ * command starts, so a failed start still leaves a journaled reference. A start that fails closes the session create
+ * just made (scope "session"), so no idle shell is left behind, and rethrows the start error; a close that fails too is
+ * one stderr line.
  */
-export const openSession: (rt: SessionRuntime, spec: CreateSpec, command: string) => Promise<SessionRef> = async (
-  rt,
-  spec,
-  command,
-) => {
+export const openSession: (
+  rt: SessionRuntime,
+  spec: CreateSpec,
+  command: string,
+  onCreated?: (ref: SessionRef) => void,
+) => Promise<SessionRef> = async (rt, spec, command, onCreated) => {
   const ref = await rt.create(spec);
   try {
+    onCreated?.(ref);
     await rt.start(ref, command);
   } catch (e) {
     await rt.close(ref, "session").catch((closeError: unknown) => {
       const why = closeError instanceof Error ? closeError.message : String(closeError);
-      process.stderr.write(`dori: could not close ${formatRef(ref)} after its start failed (${why})\n`);
+      process.stderr.write(`dori: could not close ${formatRef(ref)} after its launch failed (${why})\n`);
     });
     throw e;
   }

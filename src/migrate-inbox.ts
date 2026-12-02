@@ -78,12 +78,14 @@ export async function drainForward(d: Deps, from: SessionRef, to: SessionRef, op
   });
 }
 
-/** Rollback after step (6) ran: the entries go back to the old inbox (unchanged, held entries still held). */
+/** Rollback after step (6) ran: the entries go back to the old inbox (unchanged, held entries still held). Both merge
+ * artifacts are replayed before the marker is removed, so an interrupted forward merge cannot hide entries. */
 export async function moveBack(d: Deps, from: SessionRef, to: SessionRef, opts: MigrateOpts): Promise<void> {
   const old = d.store.inboxPath(from);
   if (!existsSync(`${old}.forward`)) return;
   await underLocks(d, [from, to], opts, () => {
-    rmSync(`${old}.forward`, { force: true });
     mergeFile(d.store.inboxPath(to), old, (m) => m);
+    if (existsSync(`${old}.merging`)) mergeFile(old, old, (m) => m);
+    rmSync(`${old}.forward`, { force: true });
   });
 }

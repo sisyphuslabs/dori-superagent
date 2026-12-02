@@ -49,6 +49,8 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
     `dori.role=${spec.role}`,
     `dori.name=${spec.name}`,
     ...(spec.role === "lane" ? [`dori.lane=${spec.name}`] : []),
+    // Doriterm groups a terminal by this label; without it the app falls back to the space whose folder holds the cwd.
+    ...(spec.space === undefined ? [] : [`space=${spec.space}`]),
   ];
   return [
     "run",
@@ -88,7 +90,7 @@ export async function create(exec: Exec, spec: CreateSpec, shell: string): Promi
 
 /** Types the command into the session's shell: a shell reports no status, so there is no `--if` gate. */
 export async function start(exec: Exec, id: string, command: string): Promise<void> {
-  await hcCall(exec, ["send", id, "--", command]);
+  await hcCall(exec, ["send", id, "--", command], { redact: command });
 }
 
 /** This core's live terminals, all of them or those labelled `dori.group=<group>`. */

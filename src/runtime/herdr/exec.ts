@@ -7,16 +7,27 @@ export const HerdrError = ToolError;
 export type HerdrError = ToolError;
 export { ToolError };
 
+export type HerdrCallOptions = { readonly redact?: string };
+
 export class HerdrCli {
   constructor(
     private readonly exec: Exec = spawnExec,
     private readonly session: string | undefined = process.env["DORI_HERDR_SESSION"],
   ) {}
 
-  async call(argv: readonly string[]): Promise<Record<string, unknown>> {
+  async call(argv: readonly string[], options: HerdrCallOptions = {}): Promise<Record<string, unknown>> {
     const full = this.session ? ["--session", this.session, ...argv] : [...argv];
     const res = await this.exec("herdr", full);
-    if (res.code !== 0) throw new ToolError(full, res, "herdr");
+    if (res.code !== 0) {
+      const shown = options.redact === undefined ? full : full.map((a) => (a === options.redact ? "<text>" : a));
+      if (options.redact !== undefined)
+        throw new ToolError(
+          shown,
+          { code: res.code, stdout: "", stderr: "output omitted for a redacted launch" },
+          "herdr",
+        );
+      throw new ToolError(shown, res, "herdr");
+    }
     const text = res.stdout.trim();
     if (!text.startsWith("{")) return {};
     const parsed = JSON.parse(text) as { result?: Record<string, unknown> };

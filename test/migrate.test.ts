@@ -45,6 +45,14 @@ describe("dori migrate: one lane herdr -> hc", () => {
     expect(d.store.queued(NEW).map((m) => m.text)).toEqual(["held"]);
   });
 
+  test("a lane keeps its space on migration", async () => {
+    const { w, d, opts } = migrateWorld();
+    d.store.saveLane({ ...d.store.lane("k")!, space: "총괄" });
+    expect(await migrate(d, { lane: "k" }, opts())).toBe(0);
+    const run = w.hc.calls.find((args) => args[0] === "run")!;
+    expect(run).toContain("space=총괄");
+  });
+
   test("the checkpoint ask goes to the old pane with the fixed text", async () => {
     const { w, d, opts } = migrateWorld();
     await migrate(d, { lane: "k" }, opts());

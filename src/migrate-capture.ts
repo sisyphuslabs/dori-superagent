@@ -10,6 +10,11 @@ export type MigrateOpts = {
   readonly dryRun: boolean;
   readonly waitMinutes: number;
   readonly resume: boolean;
+  /** Role migrations only: where the replacement runs and which Doriterm space it joins. */
+  readonly cwd?: string;
+  readonly space?: string;
+  /** Fail and roll back unless the replacement's foreground argv carries exactly this model string. */
+  readonly requireModel?: string;
   readonly sleep: (ms: number) => Promise<void>;
   readonly log: (line: string) => void;
 };
@@ -26,6 +31,8 @@ export type Subject = {
   readonly logTail: readonly string[];
   readonly sessionPath?: string;
   readonly spec: (group: string | undefined) => CreateSpec;
+  /** The session the role/lane record points at now; used to reconcile an interruption after the switch. */
+  readonly current: () => SessionRef | undefined;
   readonly command: (briefPath: string) => string;
   readonly setHold: (on: boolean) => void;
   readonly switchTo: (ref: SessionRef) => void;

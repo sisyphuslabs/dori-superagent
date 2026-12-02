@@ -61,6 +61,26 @@ export function migrateWorld(status: AgentStatus = "idle") {
 
 export const NEW: SessionRef = { runtime: "hc", id: "t1" };
 
+/** migrateWorld plus duty (w1:p2), the duty loop (w1:p4) and the hourly loop (w1:p5), all on herdr. */
+export function rolesWorld() {
+  const m = migrateWorld();
+  m.w.addPane("w1:p2", "idle");
+  m.w.addPane("w1:p4", "shell");
+  m.w.addPane("w1:p5", "shell");
+  m.d.store.setRole("duty", href("w1:p2"));
+  m.d.store.setRole("duty-loop", href("w1:p4"));
+  m.d.store.setRole("hourly-loop", href("w1:p5"));
+  const order = () =>
+    m.w.calls.flatMap((c) =>
+      c.cmd === "hc" && c.argv[1] === "run"
+        ? [`open ${c.argv.find((a) => a.startsWith("dori.role="))}`]
+        : c.cmd === "herdr" && c.argv[1] === "close"
+          ? [`close ${c.argv[2]}`]
+          : [],
+    );
+  return { ...m, order };
+}
+
 /** Every file under the home with its size and mtime: equal snapshots mean nothing was written. */
 export function snapshot(root: string): string[] {
   const out: string[] = [];

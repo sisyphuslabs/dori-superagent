@@ -63,6 +63,63 @@ describe("dori up", () => {
     expect(out).toBe(`UP runtime=herdr lead=w1:p2 duty=w1:p3 loop=w1:p4 hourly=w1:p5 home=${root}`);
   });
 
+  test("DORI_LEAD_AGENT_CMD pins the lead only; Duty keeps the shared command", async () => {
+    const w = new World();
+    const d = w.deps({ runtime: "hc" });
+    const old = process.env["DORI_LEAD_AGENT_CMD"];
+    process.env["DORI_LEAD_AGENT_CMD"] = "omo --model chatgpt-subscription/gpt-6.2-sol:high";
+    try {
+      await captureIo(async () => {
+        await up(d, "/w");
+        return 0;
+      });
+    } finally {
+      if (old === undefined) delete process.env["DORI_LEAD_AGENT_CMD"];
+      else process.env["DORI_LEAD_AGENT_CMD"] = old;
+    }
+    const sends = w.hc.calls.filter((c) => c[0] === "send").map((c) => c.at(-1)!);
+    expect(sends[0]).toStartWith("omo --model chatgpt-subscription/gpt-6.2-sol:high --append-system-prompt ");
+    expect(sends[1]).toStartWith("omo --append-system-prompt ");
+    expect(sends[1]).not.toContain("gpt-6.2-sol");
+  });
+
+  test("a blank DORI_LEAD_AGENT_CMD keeps the shared command", async () => {
+    const w = new World();
+    const d = w.deps({ runtime: "hc" });
+    const old = process.env["DORI_LEAD_AGENT_CMD"];
+    process.env["DORI_LEAD_AGENT_CMD"] = "\t ";
+    try {
+      await captureIo(async () => {
+        await up(d, "/w");
+        return 0;
+      });
+    } finally {
+      if (old === undefined) delete process.env["DORI_LEAD_AGENT_CMD"];
+      else process.env["DORI_LEAD_AGENT_CMD"] = old;
+    }
+    const sends = w.hc.calls.filter((c) => c[0] === "send").map((c) => c.at(-1)!);
+    expect(sends[0]).toStartWith("omo --append-system-prompt ");
+  });
+
+  test("a blank space is refused before any session opens", async () => {
+    const w = new World();
+    const d = w.deps({ runtime: "hc" });
+    await expect(up(d, "/w", "  ")).rejects.toThrow(/non-empty name/);
+    expect(w.hc.calls).toHaveLength(0);
+  });
+
+  test("hc: --space labels all four role terminals", async () => {
+    const w = new World();
+    const d = w.deps({ runtime: "hc" });
+    await captureIo(async () => {
+      await up(d, "/w", "총괄");
+      return 0;
+    });
+    const runs = w.calls.filter((c) => c.cmd === "hc" && c.argv[1] === "run").map((c) => c.argv);
+    expect(runs).toHaveLength(4);
+    for (const argv of runs) expect(argv).toContain("space=총괄");
+  });
+
   test("hc: four terminals in this home's group, prefixed roles, no herdr workspace variable", async () => {
     const w = new World();
     const d = w.deps({ runtime: "hc" });

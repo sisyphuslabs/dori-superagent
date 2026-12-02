@@ -12,12 +12,20 @@ import type { RuntimeKind, SessionRef } from "./runtime/types.ts";
 export type MigrateJournal = {
   readonly name: string;
   readonly kind: "lane" | "role";
-  readonly phase: "hold" | "opened" | "switched";
+  readonly phase: "hold" | "opened" | "switched" | "rollback";
   readonly from: SessionRef;
   readonly to: RuntimeKind;
   readonly newRef?: SessionRef;
+  /** Loops only: false when the terminal exists but its start command did not complete. */
+  readonly started?: boolean;
+  /** Rollback only: true once the source inbox and role are restored; until then both refs stay held. */
+  readonly restored?: boolean;
   readonly at: number;
   readonly briefPath?: string;
+  /** Placement/verification requested at the first run, reused by a retry. */
+  readonly cwd?: string;
+  readonly space?: string;
+  readonly requireModel?: string;
 };
 
 const dir = (root: string): string => join(root, "migrate");
@@ -56,13 +64,19 @@ export function lockMigration(root: string, name: string, now: number): (() => v
   return takeInboxLock(join(dir(root), `${name}.lock`), now);
 }
 
-/** True while a migration journal names `ref` as its source or its replacement: its inbox is held, not flushed. */
+/** True while a migration journal holds `ref`'s inbox. A rollback holds both refs until the source is restored,
+ * then only the replacement until its cleanup is confirmed. */
 export function migrating(root: string, ref: SessionRef): boolean {
   if (!existsSync(dir(root))) return false;
   return readdirSync(dir(root))
     .filter((f) => f.endsWith(".json"))
     .some((f) => {
       const j = readJournal(root, f.slice(0, -".json".length));
-      return j !== undefined && (sameSession(j.from, ref) || (j.newRef !== undefined && sameSession(j.newRef, ref)));
+      if (j === undefined) return false;
+      if (j.phase === "rollback") {
+        if (j.restored === true) return j.newRef !== undefined && sameSession(j.newRef, ref);
+        return sameSession(j.from, ref) || (j.newRef !== undefined && sameSession(j.newRef, ref));
+      }
+      return sameSession(j.from, ref) || (j.newRef !== undefined && sameSession(j.newRef, ref));
     });
 }

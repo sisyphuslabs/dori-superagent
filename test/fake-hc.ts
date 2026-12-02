@@ -28,10 +28,14 @@ export type FakeKnobs = {
   started?: boolean | null;
   /** How many `rm` calls answer `live` after a kill. */
   liveAfterKill?: number;
+  /** Every `kill` answers this error kind and the terminal stays live. */
+  killError?: string;
   /** The next `run` answers `name_taken`. */
   nameTaken?: boolean;
   /** `get` answers this error kind for every terminal. */
   getError?: string;
+  /** `get` answers this error kind once, then works. */
+  getErrorOnce?: string;
   /** `read` answers this error kind for every terminal. */
   readError?: string;
   /** What `ps` prints (the OS process table); unset, `ps` fails. */
@@ -98,6 +102,11 @@ export class FakeHc {
     if (verb === "run") return this.run(args);
     if (verb === "ls") return this.ls(args);
     const t = id === undefined ? undefined : this.terminals.get(id);
+    if (verb === "get" && this.knobs.getErrorOnce !== undefined) {
+      const kind = this.knobs.getErrorOnce;
+      delete this.knobs.getErrorOnce;
+      return fail(kind, "get refused once");
+    }
     if (verb === "get" && this.knobs.getError !== undefined) return fail(this.knobs.getError, "get refused");
     if (verb === "read" && this.knobs.readError !== undefined) return fail(this.knobs.readError, "read refused");
     if (t === undefined || id === undefined) return fail("not_found", `no terminal "${id ?? ""}"`);
@@ -113,6 +122,7 @@ export class FakeHc {
           ? fail("finished", `${id} has finished`)
           : ok({ status: t.status?.state ?? null, turn: t.turn });
       case "kill":
+        if (this.knobs.killError !== undefined) return fail(this.knobs.killError, "kill refused");
         t.state = "finished";
         return ok({ address: id, ...t });
       case "rm":
@@ -174,6 +184,9 @@ export class FakeHc {
       return fail("status_mismatch", `${id} is ${t.status?.state ?? "unreported"}`);
     const text = args[args.length - 1] ?? "";
     this.sent.push({ id, text });
+    const argv = text.split(/\s+/).filter(Boolean);
+    if (argv.includes("loop") || (argv.includes("duty") && argv.includes("--interval")))
+      t.foreground = { name: argv[0] ?? "bun", argv, pid: t.pid ?? 900 };
     t.turn += 1;
     return ok({ status: t.status?.state ?? null, turn: t.turn, started: k.started === undefined ? true : k.started });
   }
