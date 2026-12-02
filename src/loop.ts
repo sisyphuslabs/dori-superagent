@@ -19,7 +19,7 @@ export type LoopOpts = { interval?: number; maxLanes?: number; maxStarts?: numbe
 
 const PR_RE = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 
-async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: string): Promise<string> {
+export async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: string): Promise<string> {
   const r = await d.exec("gh", [kind, "view", n, "--repo", repo, "--json", "state"]);
   if (r.code !== 0)
     throw new Error(`gh ${kind} view ${repo}#${n}: ${(r.stderr || r.stdout).trim() || `exit ${r.code}`}`);

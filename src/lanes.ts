@@ -101,7 +101,9 @@ export async function report(
   lane.log.push({ at: now, kind: "report", text });
   lane.lastActivityAt = now;
   lane.nudges = 0;
-  if (status) lane.status = status;
+  // A report after READY keeps the lane ready: its final answer stands, and the watchdog can still close it
+  // (fix-self-20261201 sat 21h as "waiting" after one more report, holding a loop slot).
+  if (status && lane.status !== "ready") lane.status = status;
   d.store.saveLane(lane);
   void runHook(d, "onReport", { key, text, evidence: "" });
   return settled(tellLead(d, `[REPORT ${key}${status === "waiting" ? " WAITING" : ""}] ${text}`, key));

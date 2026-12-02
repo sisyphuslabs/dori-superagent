@@ -1,5 +1,5 @@
 // The hourly loop's audit pass: open lanes whose session is gone, READY lanes left open, lanes silent for hours.
-import type { Deps } from "./harness.ts";
+import { chatLanes, type Deps } from "./harness.ts";
 import { refText } from "./refs.ts";
 import type { AgentStatus } from "./runtime/types.ts";
 import type { Lane, LoopRun } from "./store-types.ts";
@@ -16,7 +16,10 @@ const lastReport = (lane: Lane): number =>
 
 export async function audit(d: Deps, run: LoopRun): Promise<void> {
   const now = d.now();
+  // Chat lanes stay open for conversation by design; "no report for 75h" on them is noise, not a finding.
+  const chat = chatLanes(d.store.root);
   for (const lane of d.store.lanes()) {
+    if (chat.includes(lane.key)) continue;
     if (lane.status !== "working" && lane.status !== "waiting" && lane.status !== "ready") continue;
     let st: AgentStatus;
     try {
