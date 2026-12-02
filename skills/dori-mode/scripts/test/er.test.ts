@@ -19,6 +19,65 @@ test("a healthy screen has no diagnosis", () => {
   expect(diagnose("• Working (12s)\n✓ bun test  425 pass")).toBeNull();
 });
 
+test("a lane grepping for the rate-limit pattern is not rate limited by its own command echo", () => {
+  const screen = ["❯ grep -niE 'rate.?limit|429|too many requests|overloaded|quota' logs/er.log", "--- exit ---"].join(
+    "\n",
+  );
+  expect(diagnose(screen)).toBeNull();
+});
+
+test("a quoted pattern does not hide a real error on another line", () => {
+  const screen = ["❯ grep -niE 'rate.?limit|429'", "Error: 429 Too Many Requests"].join("\n");
+  expect(diagnose(screen)).toBe("rate-limit");
+});
+
+test("a pattern the pane wrapped across lines is still an echo, not an error", () => {
+  const screen = [
+    "❯ grep -niE 'rate.?limit|429|too many",
+    " requests|overloaded|\\\\b529\\\\b|quota (?:exceeded|exhausted)|usage",
+    " limit'",
+  ].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
+test("the infirmary's own report in the pane is not a new error", () => {
+  const screen = [
+    "[의무실]",
+    "ER lead rate-limit model=hive2/deepseek-v4.1-flash-1017 -> switch-model to=mistral/deepseek-v4-1-flash-1017",
+  ].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
+test("the infirmary's own report is ignored even behind a pane box prefix", () => {
+  const screen = [" │ ER lead rate-limit model=hive2/foo -> switch-model to=mistral/bar", " ✓ done"].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
+test("a lead discussing a rate limit is not itself rate limited", () => {
+  const screen = [
+    " 하지만 조심: rate-limit 진단이 나온 건 화면에 429/rate limit 문구가 있었다는 뜻.",
+    " 실제로 확인해보자",
+  ].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
+test("english prose that mentions an error is not an error", () => {
+  const screen = [
+    ' the second line "ER lead rate-limit model=..." is',
+    " I should check whether 429 appears anywhere in the tail",
+  ].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
+test("the app's own tip line about rate limits is not an error", () => {
+  const screen = [
+    " • Working (8s)",
+    " Tip: Hit a rate limit, switch accounts. Wrong org, switch again.",
+    " ✓ bun test  702 pass",
+  ].join("\n");
+  expect(diagnose(screen)).toBeNull();
+});
+
 test("an error that scrolled above the last lines is history, not a diagnosis", () => {
   const screen = ["429 Too Many Requests", ...Array.from({ length: 20 }, (_, i) => `step ${i} ok`)].join("\n");
   expect(diagnose(screen)).toBeNull();

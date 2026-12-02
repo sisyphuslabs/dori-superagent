@@ -34,9 +34,49 @@ const SIGNS: readonly (readonly [Diagnosis, RegExp])[] = [
 /** Only the screen's last lines count: an error scrolled far above a recovered lane is history. */
 export const TAIL_LINES = 15;
 
+/**
+ * The infirmary's own report reaches the lead pane as a message (`[의무실] ER lead rate-limit ...`).
+ * Without dropping it the next sweep reads the last report as a fresh error and re-prescribes forever.
+ * Matched anywhere in the line: the pane may box, wrap or quote it.
+ */
+const OWN_REPORT = /ER (?:lead|duty|[\w-]+) (?:rate-limit|model-dead|context-overflow|auth) model=/;
+
+/**
+ * A line holding Korean is the agent talking, not a provider answering: every provider error is ASCII.
+ * A lead that discusses a rate limit ("rate-limit 진단이 나온 건...") otherwise re-triggers the sweep
+ * on its own words.
+ */
+const HANGUL = /[\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]/;
+
+/** A line that holds regex source is a command someone printed (a grep, a test fixture), not a
+ * provider error. Without this a lane grepping for `429|rate.?limit` is read as rate limited by its
+ * own command echo, and the lead gets a false prescription. The pane wraps a long pattern, so the
+ * quote that opened it can sit on an earlier line: `(?:`, `\\b` and `.?` are matched instead.
+ */
+const REGEX_SOURCE = /\(\?:|\\[bBdDwWsS]|\.\?|\{\d/;
+
+/** A whole quoted span on one line: the pattern and its quotes both visible. */
+const QUOTED_PATTERN = /['"`][^'"`\n]*[?*+][^'"`\n]*\|[^'"`\n]*['"`]/;
+
+const isNoise = (line: string): boolean =>
+  OWN_REPORT.test(line) || HANGUL.test(line) || REGEX_SOURCE.test(line) || QUOTED_PATTERN.test(line);
+
+/**
+ * A sign only counts on a line shaped like an error report. Agent prose mentions errors constantly
+ * ("the second line ER lead rate-limit model=... is"), and diagnosing that re-prescribes forever.
+ * Real errors open with a status code or an error word, after any bullets or box drawing.
+ */
+const ERROR_LINE =
+  /^[^\p{L}\p{N}]{0,8}(?:error|api error|err!|fatal|panic|exception|failed|unknown|invalid|provider|overloaded|resource|quota|usage|you have hit|prompt is too long|model\b|[45]\d\d\b)/iu;
+
 export const diagnose = (screen: string): Diagnosis | null => {
-  const tail = Bun.stripANSI(screen).split("\n").slice(-TAIL_LINES).join("\n");
-  for (const [d, sign] of SIGNS) if (sign.test(tail)) return d;
+  const lines = Bun.stripANSI(screen)
+    .split("\n")
+    .filter((line) => !isNoise(line))
+    .slice(-TAIL_LINES);
+  for (const [d, sign] of SIGNS) {
+    if (lines.some((line) => ERROR_LINE.test(line) && sign.test(line))) return d;
+  }
   return null;
 };
 
