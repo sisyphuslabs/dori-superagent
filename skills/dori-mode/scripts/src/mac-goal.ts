@@ -17,7 +17,7 @@ import {
   type Turn,
   wantsSonnet,
 } from "./mac-brain.ts";
-import { findWindow, type MacTask, modelView, type Win } from "./mac.ts";
+import { findWindow, isPasswordApp, type MacTask, modelView, type Win } from "./mac.ts";
 import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import type { RunOpts } from "./mac-run.ts";
@@ -31,6 +31,9 @@ export type GoalDeps = RunOpts & {
   /** The name the Mac shows for an app the model named in English or Korean ("TextEdit" -> "텍스트 편집기"). */
   readonly appName?: (app: string) => Promise<string>;
   readonly autoSend?: boolean;
+  readonly settingsFree?: boolean;
+  /** A password / Touch ID sheet is up: tell the owner and wait until it closes (true) or gives up (false). */
+  readonly waitPassword?: (app: string) => Promise<boolean>;
   /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
   readonly tips?: (app: string) => readonly string[];
   readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
@@ -133,7 +136,15 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
-    const wins = await windows();
+    let wins = await windows();
+    // The owner types the password (screen sharing from the phone); the task goes on once the sheet is gone.
+    const lock = wins.find((x) => isPasswordApp(x.app));
+    if (lock) {
+      if (!d.waitPassword || !(await d.waitPassword(lock.app)))
+        return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
+      history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
+      wins = await windows();
+    }
     const w = app ? findWindow(wins, app, title) : undefined;
     const titles = w ? wins.filter((x) => x.app === w.app && x.title.trim()).map((x) => x.title) : [];
     if (w && d.photos && !before) before = await photo(e, w.id);

@@ -13,6 +13,7 @@ import {
   sendsField,
   findRef,
   isConsentApp,
+  isSettingsApp,
   findWindow,
   keyStep,
   type MacTask,
@@ -58,6 +59,8 @@ export type ActCtx = RunOpts & {
   readonly windows: () => Promise<Win[]>;
   /** What this task has typed so far: a send chord may only send one of these. */
   readonly typed?: readonly string[];
+  /** Press inside System Settings without holding it (MacConfig.settingsFree); its prompts are still the owner's. */
+  readonly settingsFree?: boolean;
   /** Send the task's own message without holding it (MacConfig.autoSend). */
   readonly autoSend?: boolean;
 };
@@ -133,7 +136,8 @@ export const doAct = async (e: Engine, act: Exclude<Act, { do: "done" | "fail" }
       },
     };
   const sendsNow = Boolean(c.autoSend) && own && sendOnly(step) && !isConsentApp(act.app);
-  if (!sendsNow && (dangerousSteps([step]).length || isConsentApp(act.app))) {
+  const consent = isConsentApp(act.app) && !(c.settingsFree && isSettingsApp(act.app));
+  if (!sendsNow && (dangerousSteps([step]).length || consent)) {
     await c.hold({ app: act.app, steps: [step], ...(sends !== undefined ? { sends } : {}) });
     return {
       ok: false,

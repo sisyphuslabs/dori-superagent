@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
-import { findWindow, type MacTask, type Win } from "./mac.ts";
-import { enginePath, openEngine } from "./mac-engine.ts";
+import { findWindow, isPasswordApp, type MacTask, type Win } from "./mac.ts";
+import { type Engine, enginePath, openEngine } from "./mac-engine.ts";
 import { type GoalResult, runGoal } from "./mac-goal.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit } from "./mac-jobs.ts";
 import { addTip, appendHistory, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
@@ -95,6 +95,25 @@ const runQuick = async (
   return { ok: true, text: `볼륨 ${before} → ${after}` };
 };
 
+/** The Mac password sheet is the owner's: 도리방 is told once, and the task waits until the sheet is gone. */
+const waitPassword = async (config: DoriConfig, engine: Engine, app: string): Promise<boolean> => {
+  const bot = dorichatBot(config);
+  const chatId = bot?.cfg.chatId;
+  const say = async (t: string) => void (bot && chatId ? await bot.tg.send({ chatId }, t) : undefined);
+  const mins = Math.round((macConfig(config).passwordWaitMs ?? 300_000) / 60_000);
+  console.log(`MAC_PASSWORD_WAIT ${app}`);
+  await say(
+    `🔐 맥 암호 창이 떴어요. 폰 화면 공유 앱으로 맥에 들어가 지브가 직접 암호를 넣어 주세요. 닫히면 맥손이 이어서 해요(${mins}분 기다려요).`,
+  );
+  for (const until = Date.now() + mins * 60_000; Date.now() < until && !isStopped(config); ) {
+    await Bun.sleep(3_000);
+    const wins = ((await engine.call("windows")).result as Win[] | undefined) ?? [];
+    if (!wins.some((w) => isPasswordApp(w.app))) return true;
+  }
+  await say("맥 암호 창이 그대로라 맥손이 멈췄어요");
+  return false;
+};
+
 export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResult & { replayed: boolean }> => {
   const c = macConfig(config);
   const path = enginePath(c.engine);
@@ -139,6 +158,8 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       openApp: async (app, url) => void (await openApp(app, true, url)),
       appName: shownAppName,
       autoSend: c.autoSend ?? false,
+      settingsFree: c.settingsFree ?? false,
+      waitPassword: (app) => waitPassword(config, engine, app),
       tips: (app) => tipsOf(macDir(config), app),
       learnTip: async (app, turns) => {
         const t = await ask("deepseek", c.think ?? {}, tipPrompt(goal, app, turns), run, macDir(config));

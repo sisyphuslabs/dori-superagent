@@ -126,6 +126,8 @@ export const prompt = (
     "Actions (put the fields next to reflect):",
     '"do":"open","app":"<app name>"            open an app in the background (Korean or English name)',
     '   add "url":"https://..." to open a web page in that browser (never type into the address bar)',
+    '   with app "System Settings", "url":"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" opens that page directly',
+    "   (Privacy_Accessibility, Privacy_ScreenCapture, Privacy_Automation work the same way)",
     '"do":"look","app":"<app name>"            switch to another app (the app you work in is shown again every turn)',
     '   add "window":"<title>" to work in another of that app\'s windows (its windows are listed above)',
     '"do":"press","app":"<app>","step":"<exact control name, or its ref like e12 when it has no name>"',
@@ -142,9 +144,11 @@ export const prompt = (
     "Never type into a field that already shows text (it is the owner's own writing) unless the goal says to change it.",
   ].join("\n");
 
-/** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https. */
+/** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
+ * System Settings page (x-apple.systempreferences:…), which only shows a page and presses nothing. */
 const webUrl = (v: unknown): string | undefined => {
   if (typeof v !== "string" || !v.trim() || /\s/.test(v.trim())) return undefined;
+  if (/^x-apple\.systempreferences:[\w.]+(\?[\w.&=-]+)?$/i.test(v.trim())) return v.trim();
   const u = /^[a-z][a-z0-9+.-]*:/i.test(v.trim()) ? v.trim() : `https://${v.trim()}`;
   return /^https?:\/\/[^/]+\.[^/]+/i.test(u) ? u : undefined;
 };

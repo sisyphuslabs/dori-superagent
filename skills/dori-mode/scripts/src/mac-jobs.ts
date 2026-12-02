@@ -25,6 +25,10 @@ export type MacConfig = {
    * what the task typed. Pay, delete, post and upload are still held (지브 결정 2026-11-26).
    */
   readonly autoSend?: boolean;
+  /** An owner's request may press inside System Settings without 진행 (지브 2026-12-02); passwords stay the owner's. */
+  readonly settingsFree?: boolean;
+  /** How long a task waits for the owner to type the Mac password (ms, 5 min by default). */
+  readonly passwordWaitMs?: number;
 };
 type TaskJob = { readonly id: string; readonly task: MacTask; readonly send: boolean };
 /** A queued job is a task with its steps, or a spoken request the head works out (mac-do.ts). */

@@ -56,6 +56,10 @@ export const parseStep = (step: string): Step =>
  * sheets, Gatekeeper, System Settings. A press there can grant an app control of the Mac, so it is always the owner's
  * call: every step in them waits for 도리방, whatever its name ("허용" is not a dangerous word anywhere else).
  */
+/** System Settings itself (not its prompts): MacConfig.settingsFree lets an owner's request press here (지브 2026-12-02). */
+export const isSettingsApp = (app: string): boolean => /시스템 설정|system settings|system preferences/i.test(app);
+/** The password / Touch ID sheet: only the owner types into it (by screen sharing from the phone); 맥손 waits. */
+export const isPasswordApp = (app: string): boolean => /securityagent|coreauth/i.test(app);
 export const isConsentApp = (app: string): boolean =>
   /usernotificationcenter|securityagent|coreservicesuiagent|coreauth|시스템 설정|system settings|system preferences/i.test(
     app,
