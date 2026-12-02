@@ -125,6 +125,12 @@ export const waitPassword = async (
     .replace(/[^a-z0-9]/g, "");
   const n = b64u(crypto.getRandomValues(new Uint8Array(12)));
   const url = pageUrl(c.passwordPage ?? PAGE, id, n, await publicKey(config));
+  // The button hides after one use, so every "try again" brings it back.
+  const button = {
+    keyboard: [[{ text: "🔐 맥 암호 넣기", web_app: { url } }]],
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
   console.log(`MAC_PASSWORD_WAIT ${app} ${id}`);
   const first = await sheetUp(engine);
   const asks = first
@@ -138,11 +144,7 @@ export const waitPassword = async (
     : "";
   await say(
     `🔐 맥 암호 창이 떴어요.${asks ? `\n창 내용: ${asks}` : ""}\n맞는 일이면 아래 [🔐 맥 암호 넣기]를 눌러 암호를 넣어 주세요. 채팅에는 안 남고 맥만 열 수 있게 잠가서 보내요(${mins}분 기다려요).`,
-    {
-      keyboard: [[{ text: "🔐 맥 암호 넣기", web_app: { url } }]],
-      resize_keyboard: true,
-      one_time_keyboard: true,
-    },
+    button,
   );
   const done = async (text: string) => await say(text, { remove_keyboard: true });
   for (const until = Date.now() + ms; Date.now() < until && !isStopped(config); ) {
@@ -167,6 +169,7 @@ export const waitPassword = async (
         code === 2
           ? "암호 창에서 암호 칸이 선택돼 있지 않아서 넣지 않았어요. [🔐 맥 암호 넣기]를 다시 눌러 주세요"
           : "암호를 넣지 못했어요. 맥손이 멈춰요",
+        code === 2 ? button : { remove_keyboard: true },
       );
       if (code === 2) continue;
       return false;
@@ -178,7 +181,7 @@ export const waitPassword = async (
       return true;
     }
     console.log("MAC_PASSWORD_TYPED still-open");
-    await say("암호가 틀린 것 같아요. [🔐 맥 암호 넣기]를 다시 눌러 주세요");
+    await say("암호가 틀린 것 같아요. [🔐 맥 암호 넣기]를 다시 눌러 주세요", button);
   }
   await done("맥 암호 창이 그대로라 맥손이 멈췄어요");
   return false;
