@@ -19,8 +19,10 @@ export const DEFAULT_NOISE = [
   "^\\s*\\^-+",
   // A chat message quoted in a log is someone's words, not Dori's fault.
   "^INBOUND ",
-  // The network went away for a while: nothing in Dori's code or setup to fix.
+  // The network went away for a while: nothing in Dori's code or setup to fix. ECONNREFUSED and EHOSTUNREACH
+  // belong here too, but only for a remote host: a local service of Dori's that refuses (127.0.0.1) is its fault.
   "ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|network is unreachable",
+  "^(?!.*(?:127\\.0\\.0\\.1|localhost|\\[::1\\])).*(?:ECONNREFUSED|EHOSTUNREACH)",
   "^SNS_OK|^SNS_HEAL_NOTHING|^SNS_HEAL_TRANSIENT|^SHORTS_(?:JOB|OK|SENT|UPLOADED)|^ER_READY|^HUNT ",
 ];
 
