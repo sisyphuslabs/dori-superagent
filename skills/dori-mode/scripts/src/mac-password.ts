@@ -85,8 +85,8 @@ const helper = async (config: DoriConfig): Promise<string> => {
   return bin;
 };
 /** 0 typed, 2 the sheet's focused field is not the password field (nothing typed), else could not type. */
-const typeInto = async (config: DoriConfig, pw: string): Promise<number> => {
-  const p = Bun.spawn([await helper(config)], { stdin: new Blob([pw]), stdout: "ignore", stderr: "pipe" });
+const typeInto = async (config: DoriConfig, pw: string, args: string[] = []): Promise<number> => {
+  const p = Bun.spawn([await helper(config), ...args], { stdin: new Blob([pw]), stdout: "ignore", stderr: "pipe" });
   const code = await p.exited;
   if (code !== 0)
     console.log(`MAC_PASSWORD_NOT_TYPED ${code} ${(await new Response(p.stderr).text()).trim().slice(0, 80)}`);
@@ -118,7 +118,7 @@ export const waitPassword = async (
   say: Tell = tellDorichat(config),
 ): Promise<boolean> => {
   const c = macConfig(config);
-  const ms = c.passwordWaitMs ?? 300_000;
+  const ms = c.passwordWaitMs ?? 60_000;
   const mins = Math.max(1, Math.round(ms / 60_000));
   const id = newId()
     .toLowerCase()
@@ -183,6 +183,15 @@ export const waitPassword = async (
     console.log("MAC_PASSWORD_TYPED still-open");
     await say("암호가 틀린 것 같아요. [🔐 맥 암호 넣기]를 다시 눌러 주세요", button);
   }
-  await done("맥 암호 창이 그대로라 맥손이 멈췄어요");
+  // Time is up (지브 2026-12-03): Escape closes the sheet as 허용 안 함, so nothing waits on a password nobody gave.
+  if (!isStopped(config)) await typeInto(config, "", ["--cancel"]).catch(() => 3);
+  await Bun.sleep(1_500);
+  const left = await sheetUp(engine);
+  console.log(`MAC_PASSWORD_TIMEOUT ${left ? "still-open" : "closed"}`);
+  await done(
+    left
+      ? `${mins}분 안에 암호가 안 와서 맥손이 멈췄어요. 맥 암호 창은 닫지 못해 그대로 있어요`
+      : `${mins}분 안에 암호가 안 와서 맥 암호 창을 닫고(허용 안 함) 맥손이 멈췄어요`,
+  );
   return false;
 };

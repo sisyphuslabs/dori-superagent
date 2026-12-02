@@ -27,7 +27,7 @@ export type MacConfig = {
   readonly autoSend?: boolean;
   /** An owner's request may press inside System Settings without 진행 (지브 2026-12-02); passwords stay the owner's. */
   readonly settingsFree?: boolean;
-  /** How long a task waits for the owner to type the Mac password (ms, 5 min by default). */
+  /** How long a task waits for the owner to type the Mac password (ms, 1 min by default; then the sheet is closed with Escape). */
   readonly passwordWaitMs?: number;
   /** The page inside Telegram where the owner types the Mac password (mac-password.ts). */
   readonly passwordPage?: string;

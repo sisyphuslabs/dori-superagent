@@ -47,6 +47,11 @@ test("the helper types only into the sheet's password field, with the keys poste
   expect(src).toContain("kAXSecureTextFieldSubrole");
   expect(src).toContain("postToPid(pid)");
   expect(src).not.toContain(".post(tap");
+  expect(src).toContain('"--cancel"');
+  expect(src).toContain("send(53, nil)");
+  const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
+  expect(ts).toContain("passwordWaitMs ?? 60_000");
+  expect(ts).toContain('["--cancel"]');
   expect(helperPath(cfg())).toEndWith("/bin/mac-pw-type");
 });
 
