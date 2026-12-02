@@ -7,7 +7,14 @@ HOME_DIR="$HOME/.dori-superagent"
 DEST="${DORI_BACKUP_DIR:-$HOME/.dori-backup}"
 REMOTE="https://github.com/vpffl5854-alt/dori-backup.git"
 log() { echo "[dori-backup $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
-# 못 읽은 것이 있으면 지운 자리에 빈 백업을 만들지 않고 여기서 멈춘다(지난 백업은 그대로 남는다).
+# 못 읽은 것이 있으면 지운 자리에 빈 백업을 만들지 않고 그 폴더만 건너뛴다(지난 백업은 그대로 남는다).
+# 나머지가 멀쩡한데 한 폴더 때문에 그날 백업을 통째로 잃지 않게, 전체를 멈추지 않고 건너뛴 폴더를 모아 마지막에 알린다.
+SKIPPED=()
+skip() {
+  log "BACKUP_SKIPPED $1"
+  SKIPPED+=("$1")
+}
+# 정말 되돌릴 수 없게 망가진 것(비밀 값이 섞인 경우 등)은 여전히 여기서 멈춘다.
 stop() {
   [ -n "${UB_LIST:-}" ] && rm -f "$UB_LIST"
   log "BACKUP_STOPPED $1"
@@ -24,18 +31,27 @@ fi
 # usage-bar 를 통째로 비운 백업을 올려 놓고 BACKUP_PUSHED 라고 성공처럼 적힌다(2026-11-30 03:30).
 UB="$HOME/Desktop/아빠/omo/usage-bar"
 UB_LIST=""
+UB_SKIP=""
 # 폴더가 안 보일 때 개인정보 보호가 막은 것(Operation not permitted)과 지브가 지운 것(No such file or directory)은
-# 다르게 다룬다. 막힌 것이면 지난 백업이 비었든 말든 멈추고, 지운 것이면 백업에서도 지운다.
+# 다르게 다룬다. 막힌 것이면 그 폴더만 건너뛰고(지난 백업 유지) 나머지는 계속 올린다, 지운 것이면 백업에서도 지운다.
 case "$(LC_ALL=C ls -d "$UB" 2>&1)" in
-  *"Operation not permitted"*) stop "usage-bar 를 읽을 수 없어요(맥 개인정보 보호가 ~/Desktop 을 막았는지 확인): $UB" ;;
+  *"Operation not permitted"*) UB_SKIP="usage-bar 를 읽을 수 없어요(맥 개인정보 보호가 ~/Desktop 을 막았는지 확인): $UB"; skip "$UB_SKIP" ;;
 esac
-if [ -d "$UB/.git" ]; then
+if [ -d "$UB/.git" ] && [ -z "$UB_SKIP" ]; then
   UB_LIST=$(mktemp "${TMPDIR:-/tmp}/dori-usage-bar.XXXXXX") || stop "usage-bar 파일 목록을 만들 자리가 없어요"
-  git -C "$UB" ls-files -z >"$UB_LIST" || stop "usage-bar 를 읽을 수 없어요(맥 개인정보 보호에서 막혔는지 확인): $UB"
-  [ -s "$UB_LIST" ] || stop "usage-bar 에 git 에 기록된 파일이 없어요: $UB"
-elif [ -e "$UB" ] && [ -n "$(ls -A "$DEST/usage-bar" 2>/dev/null)" ]; then
+  if git -C "$UB" ls-files -z >"$UB_LIST" 2>/dev/null; then
+    [ -s "$UB_LIST" ] || stop "usage-bar 에 git 에 기록된 파일이 없어요: $UB"
+  else
+    rm -f "$UB_LIST" && UB_LIST=""
+    UB_SKIP="usage-bar 목록을 뜰 수 없어요(맥 개인정보 보호에서 막혔는지 확인): $UB"
+    skip "$UB_SKIP"
+  fi
+elif [ -e "$UB" ] && [ -z "$UB_SKIP" ] && [ -n "$(ls -A "$DEST/usage-bar" 2>/dev/null)" ]; then
   stop "usage-bar 가 git 저장소가 아니게 되어 목록을 뜰 수 없어요(지난 백업은 그대로). 확인 뒤 고쳐 주세요: $UB"
 fi
+# 건너뛴 폴더의 지난 사본은 지우지 않고 따로 들고 있다가 다시 되돌린다(지운 자리에 빈 백업을 만들지 않는다).
+KEEP=$(mktemp -d "${TMPDIR:-/tmp}/dori-backup-keep.XXXXXX") || stop "잠시 보관할 자리가 없어요"
+for d in usage-bar doritalk; do [ -d "$DEST/$d" ] && cp -R "$DEST/$d" "$KEEP/$d"; done
 # 지운 파일도 백업에서 지워지게, 매번 비우고 다시 채운다(.git 은 남긴다).
 find "$DEST" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 mkdir -p "$DEST/dori-home" "$DEST/LaunchAgents" "$DEST/repo-local"
@@ -53,8 +69,32 @@ if [ -n "$UB_LIST" ]; then
 fi
 # 도리톡 코드(아직 원격 저장소 없음): git 에 기록된 파일만.
 DT="$HOME/Desktop/아빠/devin/doritalk"
-if [ -d "$DT/.git" ]; then
-  mkdir -p "$DEST/doritalk" && git -C "$DT" ls-files -z | rsync -a --from0 --files-from=- "$DT/" "$DEST/doritalk/"
+DT_SKIP=""
+case "$(LC_ALL=C ls -d "$DT" 2>&1)" in
+  *"Operation not permitted"*) DT_SKIP="doritalk 를 읽을 수 없어요(맥 개인정보 보호가 ~/Desktop 을 막았는지 확인): $DT"; skip "$DT_SKIP" ;;
+esac
+if [ -d "$DT/.git" ] && [ -z "$DT_SKIP" ]; then
+  DT_LIST=$(mktemp "${TMPDIR:-/tmp}/dori-doritalk.XXXXXX") || stop "doritalk 파일 목록을 만들 자리가 없어요"
+  if git -C "$DT" ls-files -z >"$DT_LIST" 2>/dev/null; then
+    mkdir -p "$DEST/doritalk" && { rsync -a --from0 --files-from="$DT_LIST" "$DT/" "$DEST/doritalk/" || skip "doritalk 파일을 복사할 수 없어요: $DT"; }
+  else
+    DT_SKIP="doritalk 목록을 뜰 수 없어요(맥 개인정보 보호에서 막혔는지 확인): $DT"
+    skip "$DT_SKIP"
+  fi
+  rm -f "$DT_LIST"
+fi
+# 건너뛴 폴더는 지난 사본을 그대로 되돌려 놓는다.
+if [ -n "$UB_SKIP" ] && [ -d "$KEEP/usage-bar" ]; then
+  mkdir -p "$DEST/usage-bar" && rsync -a "$KEEP/usage-bar/" "$DEST/usage-bar/"
+fi
+if [ -n "$DT_SKIP" ] && [ -d "$KEEP/doritalk" ]; then
+  mkdir -p "$DEST/doritalk" && rsync -a "$KEEP/doritalk/" "$DEST/doritalk/"
+fi
+rm -rf "$KEEP"
+# 한 폴더를 못 읽어 건너뛴 날은 성공처럼 넘기지 않고 도리방에 알린다(나머지는 올라가고 사본은 그대로).
+if [ ${#SKIPPED[@]} -gt 0 ]; then
+  log "BACKUP_PARTIAL ${#SKIPPED[@]} folder(s) skipped"
+  "$HOME/.local/bin/dori-skill" notify --level now --source 백업 --text "백업에서 ${#SKIPPED[@]}개 폴더를 못 읽어 건너뛰었어요: ${SKIPPED[*]} — 지난 사본은 그대로 있어요." >/dev/null 2>&1
 fi
 cat > "$DEST/README.md" <<'MD'
 # 슈퍼도리 백업 (비공개)

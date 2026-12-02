@@ -116,19 +116,25 @@ test("a readable usage-bar is backed up and pushed", () => {
 
 // 2026-11-30 03:30: privacy protection denied the Desktop folder, `git -C usage-bar ls-files` died with
 // "fatal: Unable to read current working directory: Operation not permitted", the resulting empty list wiped
-// usage-bar from the backup and the run still logged BACKUP_PUSHED. It must stop before wiping and keep yesterday's.
-test("an unreadable usage-bar stops the backup instead of pushing it empty", () => {
+// usage-bar from the backup and the run still logged BACKUP_PUSHED. It must keep yesterday's copy and carry on
+// with the rest instead of pushing an empty usage-bar (2026-12-02: skip the folder, not the whole backup).
+test("an unreadable usage-bar is skipped and yesterday's copy kept, the rest still backs up", () => {
   const box = sandbox();
   expect(run(box).stdout.toString()).toContain("BACKUP_PUSHED");
+  mkdirSync(join(box.home, ".dori-superagent"), { recursive: true });
+  writeFileSync(join(box.home, ".dori-superagent", "decisions.md"), "# 결정\n");
   unreadableDesktop(box);
   const r = run(box);
   const out = r.stdout.toString();
-  expect(r.exitCode).not.toBe(0);
-  expect(out).toContain("BACKUP_STOPPED usage-bar 를 읽을 수 없어요");
-  expect(out).not.toContain("BACKUP_PUSHED");
+  expect(r.exitCode).toBe(0);
+  expect(out).toContain("BACKUP_SKIPPED usage-bar 목록을 뜰 수 없어요");
+  expect(out).toContain("BACKUP_PUSHED");
+  expect(out).toContain("BACKUP_PARTIAL 1 folder(s) skipped");
   expect(kept(box)).toBe("// usage\n");
-  expect(pushed(box)).toBe("1");
+  expect(pushed(box)).toBe("2");
+  expect(readFileSync(join(box.dest, "dori-home", "decisions.md"), "utf8")).toBe("# 결정\n");
   expect(readFileSync(join(box.root, "notify.log"), "utf8")).toContain("--level now");
+  expect(readFileSync(join(box.root, "notify.log"), "utf8")).toContain("건너뛰었어요");
 });
 
 test("a usage-bar whose git index is empty stops the backup too", () => {
@@ -142,25 +148,29 @@ test("a usage-bar whose git index is empty stops the backup too", () => {
   expect(pushed(box)).toBe("1");
 });
 
-// The denial that actually happened hides the whole folder, so even `[ -d "$UB/.git" ]` answers no. It must stop before
-// wiping even when the backup copy is already empty (today's state), and it must keep yesterday's copy when there is one.
-test("a Desktop folder that cannot even be listed stops the backup even with an empty copy", () => {
+// The denial that actually happened hides the whole folder, so even `[ -d "$UB/.git" ]` answers no. It must skip that
+// folder and still push everything else, rather than lose the day's backup over one unreadable folder.
+test("a Desktop folder that cannot even be listed is skipped and the rest still backs up", () => {
   const box = sandbox();
   hideDesktop(box);
   const r = run(box);
-  expect(r.exitCode).not.toBe(0);
-  expect(r.stdout.toString()).toContain("BACKUP_STOPPED usage-bar 를 읽을 수 없어요");
-  expect(pushed(box)).toBe("0");
+  const out = r.stdout.toString();
+  expect(r.exitCode).toBe(0);
+  expect(out).toContain("BACKUP_SKIPPED usage-bar 를 읽을 수 없어요");
+  expect(out).toContain("BACKUP_PUSHED");
+  expect(pushed(box)).toBe("1");
   expect(readFileSync(join(box.root, "notify.log"), "utf8")).toContain("--level now");
 });
 
+// With the folder denied the restored copy matches yesterday's byte for byte, so there is nothing to push: the point is
+// that it is kept rather than wiped, not that a commit happens.
 test("a Desktop folder that cannot even be listed keeps yesterday's usage-bar", () => {
   const box = sandbox();
   expect(run(box).stdout.toString()).toContain("BACKUP_PUSHED");
   hideDesktop(box);
   const r = run(box);
-  expect(r.exitCode).not.toBe(0);
-  expect(r.stdout.toString()).toContain("BACKUP_STOPPED usage-bar 를 읽을 수 없어요");
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout.toString()).toContain("BACKUP_SKIPPED usage-bar 를 읽을 수 없어요");
   expect(kept(box)).toBe("// usage\n");
   expect(pushed(box)).toBe("1");
 });
