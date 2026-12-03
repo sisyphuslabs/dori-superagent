@@ -24,6 +24,25 @@ test("faults are counted; normal chatter, quoted chat messages and network blips
   expect(Object.values(s.seen).map((v) => v.count)).toEqual([2]);
 });
 
+test("a connect failure to an unreachable host is a network blip, not a fault of Dori's own", () => {
+  // 도리톡 맥 다리가 한 번 연결에 실패하고 다음 폴링에서 스스로 회복한 줄(2026-12-03 00:17).
+  const log = [
+    "DORITALK_MAC_ERROR TypeError: ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+    "Error: connect ECONNREFUSED 203.0.113.9:443",
+    "Error: connect EHOSTUNREACH 2606:4700::1:443",
+  ].join("\n");
+  expect(scanText(empty, "doritalk-mac.log", log, "t1").seen).toEqual({});
+});
+
+test("a local service of Dori's that refuses to connect is still its own fault", () => {
+  for (const line of [
+    "Error: connect ECONNREFUSED 127.0.0.1:8787",
+    "Error: connect ECONNREFUSED [::1]:8787",
+    "Error: connect ECONNREFUSED localhost:8787",
+  ])
+    expect(Object.keys(scanText(empty, "b.log", line, "t1").seen)).toHaveLength(1);
+});
+
 test("a fault becomes an incident at the threshold, and never twice once it has an issue", () => {
   let s = scanText(empty, "f.log", "Error: boom\nError: boom", "t1");
   expect(dueIncidents(s, 3)).toEqual([]);
