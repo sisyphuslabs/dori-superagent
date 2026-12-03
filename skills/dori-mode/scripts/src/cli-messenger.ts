@@ -22,6 +22,7 @@ import {
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
+import { slackIdentity } from "./messenger/slack-identity.ts";
 import { pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
@@ -96,8 +97,7 @@ const presence: Command = async ({ key }) => {
     const p = slackPresence(
       new Slack(fetchHttp, realClock, auth),
       (url, headers) => {
-        const options: Bun.WebSocketOptions = { headers: { ...headers } };
-        const ws = new WebSocket(url, options);
+        const ws = new WebSocket(url, { headers: { ...headers } });
         return { isOpen: () => ws.readyState === WebSocket.OPEN, send: (f) => ws.send(f), close: () => ws.close() };
       },
       auth,
@@ -225,15 +225,15 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
   const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
-  const me = String((await slack.call("auth.test", {}))["user_id"] ?? die("auth.test returned no user_id"));
-  console.log("INBOUND_READY slack");
   const told = new Set<string>();
   const warn = (message: string) => {
     if (!told.has(message)) console.log(`WARN ${message}`.slice(0, 300));
     told.add(message);
   };
+  const self = await slackIdentity(slack, warn);
+  console.log("INBOUND_READY slack");
   await every(minutes, async () => {
-    for (const i of await pollSlackInbound(slack, ledger, { selfUserId: me, warn }))
+    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn }))
       console.log(
         `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(process.env))}`,
       );

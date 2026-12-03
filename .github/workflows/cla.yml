@@ -17,7 +17,7 @@ permissions:
   statuses: write
 
 env:
-  CLA_ALLOWLIST: code-yeongyu,YeongYU,bot*,dependabot*,github-actions*,*[bot],sisyphus-dev-ai,web-flow
+  CLA_ALLOWLIST: code-yeongyu,pukuba,YeongYU,bot*,dependabot*,github-actions*,*[bot],sisyphus-dev-ai,web-flow
   CLA_SIGN_COMMENT: "I have read the CLA Document and I hereby sign the CLA"
   CLA_NOT_SIGNED_COMMENT: |
     Thank you for your contribution! Before we can merge this PR, we need you to sign our [Contributor License Agreement (CLA)](https://github.com/sisyphuslabs/dori-superagent/blob/main/CLA.md).
