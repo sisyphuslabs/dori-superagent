@@ -1,4 +1,5 @@
 import { backlogAdd, backlogDecide, backlogDrop, backlogImport, IMPORT_LIMIT } from "./backlog.ts";
+import { requirePlacement } from "./placement.ts";
 import { need, one, textOf, USAGE, type Args } from "./cli-args.ts";
 import { dutyTick } from "./duty.ts";
 import type { Deps } from "./harness.ts";
@@ -115,7 +116,9 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
     const title = one(a, "title");
     const cwd = one(a, "cwd");
     const decision = one(a, "decision");
-    const item = backlogAdd(d, id, need(one(a, "brief"), "--brief"), {
+    const brief = need(one(a, "brief"), "--brief");
+    requirePlacement(brief);
+    const item = backlogAdd(d, id, brief, {
       ...(title !== undefined ? { title } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
       ...(decision !== undefined ? { decision } : {}),
@@ -138,13 +141,17 @@ export async function runBacklog(d: Deps, a: Args, x: string | undefined): Promi
     backlogDrop(d, id, one(a, "text"));
     console.log(`DROPPED ${id}`);
   } else if (x === "import") {
-    const { added, capped } = await backlogImport(
+    const { added, needsPlacement, capped } = await backlogImport(
       d,
       need(a.pos[2], "owner/repo"),
       one(a, "label") ?? "dori",
       one(a, "cwd"),
     );
     console.log(`IMPORTED ${added.length}${added.length ? `: ${added.join(", ")}` : ""}`);
+    if (needsPlacement.length)
+      console.log(
+        `NEEDS PLACEMENT ${needsPlacement.join(", ")}: 이슈 본문에 'Placement: web | app:vault | app:bridge | app:confirm | none' 줄을 넣고 다시 가져와 주세요 (app:*이면 'Why app:' 줄도)`,
+      );
     if (capped)
       console.error(
         `WARNING: gh returned ${IMPORT_LIMIT} issues, the import limit; some labelled issues may be missing`,

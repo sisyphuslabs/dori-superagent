@@ -19,6 +19,7 @@ const PROMPTS = join(import.meta.dir, "..", "prompts");
 // The running entry point, not a path beside this file: from the bundled `bin/dori.js` a `cli.ts` beside it does not
 // exist, and every lane that ran a `dori` command from its rules failed on module-not-found (2026-11-18).
 const SELF = Bun.main;
+const QA_BRIEF = join(import.meta.dir, "..", "examples", "brief.md");
 
 export type Deps = {
   readonly store: Store;
@@ -105,7 +106,10 @@ const nonEmpty = (value: string | undefined): string | undefined =>
   value === undefined || value.trim() === "" ? undefined : value;
 
 export const prompt = (name: string, vars: Record<string, string>): string =>
-  readFileSync(join(promptsDir(), name), "utf8").replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars[k] ?? `{{${k}}}`);
+  readFileSync(join(promptsDir(), name), "utf8").replace(
+    /\{\{(\w+)\}\}/g,
+    (_, k: string) => vars[k] ?? (k === "qaBrief" ? QA_BRIEF : `{{${k}}}`),
+  );
 
 /** The roles `dori role` registers by hand; `dori up` also registers the two loop sessions. */
 export const ROLES: readonly Role[] = ["lead", "duty"];

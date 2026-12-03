@@ -242,12 +242,14 @@ Keeps the account shown as online until stopped.
 - Run one instance per account. Two writers flip each other's presence.
 
 ### `dori inbound slack [--loop MIN]`
+For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds.
+
 Prints `INBOUND <source> <channel> <thread> <ts> <user> <text> route=<kind>:<destination>` (no `route=` on `unread` lines, which carry a count, not a message). It reads from three places, each message once:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
 - `own-thread`: new replies in any thread the Dori posted in, tagged or not;
 - `unread`: DMs, group DMs and channels with unread mentions.
 
-The Dori's own messages and bot messages are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.
+Messages from other people and agents with a user ID are delivered; the Dori's own user, bot and app identities and housekeeping events are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.
 
 Every INBOUND line (Slack, Telegram, the Discord inbound log) ends with ` route=<kind>:<destination>`: the central router's pick (`chat:fast-model`, `coding:lane`, `coding:devin`, `video:render`, `status:status`). `DORI_DEVIN=off` sends all coding to `lane`. `dori route --text TEXT` prints the same pick for any text.
 

@@ -7,6 +7,7 @@ import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
 import { audit, HOUR } from "./loop-audit.ts";
 import { acquire, holds, release } from "./loop-lock.ts";
+import { briefPlacementProblem } from "./placement.ts";
 import { refText } from "./refs.ts";
 import type { LoopRun } from "./store-types.ts";
 
@@ -85,6 +86,12 @@ async function pull(
   const candidates = d.store
     .items()
     .filter((i) => i.status === "open" && !i.decision && !isOpenLane(d.store.lane(i.id)?.status ?? "done"))
+    .filter((i) => {
+      const problem = briefPlacementProblem(i.brief);
+      if (problem)
+        run.findings.push(`${i.id} needs Placement, not started: ${problem.replaceAll("\n", " ")} -> fix ${i.brief}`);
+      return !problem;
+    })
     .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
     run.held.push(
