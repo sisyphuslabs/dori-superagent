@@ -17,7 +17,7 @@ import {
   type Turn,
   wantsSonnet,
 } from "./mac-brain.ts";
-import { findWindow, isPasswordApp, type MacTask, modelView, type Win } from "./mac.ts";
+import { findWindow, isPasswordApp, type MacTask, modelView, sheetPassword, type Win } from "./mac.ts";
 import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import type { RunOpts } from "./mac-run.ts";
@@ -33,7 +33,7 @@ export type GoalDeps = RunOpts & {
   readonly autoSend?: boolean;
   readonly settingsFree?: boolean;
   /** A password / Touch ID sheet is up: tell the owner and wait until it closes (true) or gives up (false). */
-  readonly waitPassword?: (app: string) => Promise<boolean>;
+  readonly waitPassword?: (app: string, inWindow?: string) => Promise<boolean>;
   /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
   readonly tips?: (app: string) => readonly string[];
   readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
@@ -148,7 +148,14 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     const w = app ? findWindow(wins, app, title) : undefined;
     const titles = w ? wins.filter((x) => x.app === w.app && x.title.trim()).map((x) => x.title) : [];
     if (w && d.photos && !before) before = await photo(e, w.id);
-    const snapshot = w ? await snapshotOf(w.id) : "";
+    let snapshot = w ? await snapshotOf(w.id) : "";
+    // A password sheet inside the app's own window waits for the owner the same way (지브 2026-12-03).
+    if (w && sheetPassword(snapshot)) {
+      if (!d.waitPassword || !(await d.waitPassword(w.app, w.id)))
+        return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
+      history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
+      snapshot = await snapshotOf(w.id);
+    }
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
     const q = prompt(
       goal,

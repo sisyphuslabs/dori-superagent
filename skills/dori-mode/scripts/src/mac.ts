@@ -60,6 +60,19 @@ export const parseStep = (step: string): Step =>
 export const isSettingsApp = (app: string): boolean => /시스템 설정|system settings|system preferences/i.test(app);
 /** The password / Touch ID sheet: only the owner types into it (by screen sharing from the phone); 맥손 waits. */
 export const isPasswordApp = (app: string): boolean => /securityagent|coreauth/i.test(app);
+/**
+ * A password sheet attached to an app's own window (Safari "서명 안 된 확장 허용", 지브 2026-12-03): a `sheet` in the
+ * snapshot that asks for a password and holds a text field. Returns what it asks, or undefined.
+ */
+export const sheetPassword = (snapshot: string): string | undefined => {
+  const at = snapshot.search(/^\s*- sheet\b/m);
+  if (at < 0) return undefined;
+  const sheet = snapshot.slice(at, at + 1500);
+  const asks = [...sheet.matchAll(/statictext \[ref=e\d+\]: "([^"]*)"/g)].map((m) => m[1] ?? "");
+  return asks.some((t) => /암호|password/i.test(t)) && /textfield /.test(sheet)
+    ? asks.slice(0, 2).join(" ")
+    : undefined;
+};
 export const isConsentApp = (app: string): boolean =>
   /usernotificationcenter|securityagent|coreservicesuiagent|coreauth|시스템 설정|system settings|system preferences/i.test(
     app,

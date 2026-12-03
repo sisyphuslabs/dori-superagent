@@ -46,12 +46,15 @@ test("the helper types only into the sheet's password field, with the keys poste
   const src = await Bun.file(join(import.meta.dir, "..", "helpers", "mac-pw-type.swift")).text();
   expect(src).toContain("kAXSecureTextFieldSubrole");
   expect(src).toContain("postToPid(pid)");
-  expect(src).not.toContain(".post(tap");
+  // Only one key ever goes out at the HID level: Return, for an app's own sheet, after the focus check.
+  expect(src.match(/\.post\(tap/g)?.length).toBe(1);
+  expect(src).toMatch(/virtualKey: 36, keyDown: down\)\?\.post\(tap/);
+  expect(src).toContain("focus-moved");
   expect(src).toContain('"--cancel"');
   expect(src).toContain("send(53, nil)");
   const ts = await Bun.file(join(import.meta.dir, "..", "src", "mac-password.ts")).text();
   expect(ts).toContain("passwordWaitMs ?? 60_000");
-  expect(ts).toContain('["--cancel"]');
+  expect(ts).toContain('["--cancel", ...target]');
   expect(helperPath(cfg())).toEndWith("/bin/mac-pw-type");
 });
 
@@ -59,4 +62,19 @@ test("도리방 is told what the sheet asks", () => {
   const snap =
     '- window "무제" [ref=e1]\n  - statictext [ref=e3]: "‘시스템 설정’이(가) 변경하려고 합니다."\n  - statictext [ref=e5]: "허용하려면 암호를 입력하십시오."\n  - textfield [ref=e6]: "집"';
   expect(sheetAsks(snap)).toBe("‘시스템 설정’이(가) 변경하려고 합니다. 허용하려면 암호를 입력하십시오.");
+});
+
+test("a password sheet inside an app's own window is seen, and the helper types only into that sheet", async () => {
+  const { sheetPassword } = await import("../src/mac.ts");
+  const safari =
+    '- window "개발자" [ref=e1]\n    - button "암호" [ref=e24] (disabled)\n  - sheet [ref=e39]\n      - statictext [ref=e43]: "허용하려면 ‘집’ 사용자의 암호를 입력하십시오."\n      - textfield "암호" [ref=e44] (focused)\n      - button "확인" [ref=e45]';
+  expect(sheetPassword(safari)).toBe("허용하려면 ‘집’ 사용자의 암호를 입력하십시오.");
+  expect(sheetPassword('- window "개발자" [ref=e1]\n    - button "암호" [ref=e24]')).toBeUndefined();
+  expect(
+    sheetPassword('- sheet [ref=e2]\n  - statictext [ref=e3]: "저장할까요?"\n  - button "저장" [ref=e4]'),
+  ).toBeUndefined();
+  const src = await Bun.file(join(import.meta.dir, "..", "helpers", "mac-pw-type.swift")).text();
+  expect(src).toContain('"--app"');
+  expect(src).toContain("kAXSheetRole");
+  expect(src).toContain("not-in-sheet");
 });

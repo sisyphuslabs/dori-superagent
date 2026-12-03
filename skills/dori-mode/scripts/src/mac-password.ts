@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, write
 import { dirname, join } from "node:path";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
-import { isPasswordApp, type Win } from "./mac.ts";
+import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
 import type { Engine } from "./mac-engine.ts";
 import { isStopped, macConfig, macDir, newId } from "./mac-jobs.ts";
 
@@ -93,8 +93,19 @@ const typeInto = async (config: DoriConfig, pw: string, args: string[] = []): Pr
   return code;
 };
 
-const sheetUp = async (engine: Engine): Promise<Win | undefined> =>
-  (((await engine.call("windows")).result as Win[] | undefined) ?? []).find((w) => isPasswordApp(w.app));
+const snapshotText = async (engine: Engine, id: string): Promise<string> =>
+  (
+    (await engine.call("ax.snapshot", { target: id, opts: { all: true, maxNodes: 300 } })).result as
+      | { text?: string }
+      | undefined
+  )?.text ?? "";
+/** The sheet still up: a password app's window, or (inWindow) the password sheet on that app window. */
+const sheetUp = async (engine: Engine, inWindow?: string): Promise<Win | undefined> => {
+  const wins = ((await engine.call("windows")).result as Win[] | undefined) ?? [];
+  if (!inWindow) return wins.find((w) => isPasswordApp(w.app));
+  const w = wins.find((x) => x.id === inWindow);
+  return w && sheetPassword(await snapshotText(engine, w.id)) ? w : undefined;
+};
 /** What the sheet asks (who wants what), so the owner knows what the password unlocks. */
 export const sheetAsks = (snapshot: string): string =>
   [...snapshot.matchAll(/statictext \[ref=e\d+\]: "([^"]*)"/g)]
@@ -116,7 +127,9 @@ export const waitPassword = async (
   engine: Engine,
   app: string,
   say: Tell = tellDorichat(config),
+  inWindow?: string,
 ): Promise<boolean> => {
+  const target = inWindow ? ["--app", app] : [];
   const c = macConfig(config);
   const ms = c.passwordWaitMs ?? 60_000;
   const mins = Math.max(1, Math.round(ms / 60_000));
@@ -132,16 +145,9 @@ export const waitPassword = async (
     one_time_keyboard: true,
   };
   console.log(`MAC_PASSWORD_WAIT ${app} ${id}`);
-  const first = await sheetUp(engine);
-  const asks = first
-    ? sheetAsks(
-        (
-          (await engine.call("ax.snapshot", { target: first.id, opts: { all: true, maxNodes: 200 } })).result as
-            | { text?: string }
-            | undefined
-        )?.text ?? "",
-      )
-    : "";
+  const first = await sheetUp(engine, inWindow);
+  const firstText = first ? await snapshotText(engine, first.id) : "";
+  const asks = inWindow ? (sheetPassword(firstText) ?? "") : sheetAsks(firstText);
   await say(
     `🔐 맥 암호 창이 떴어요.${asks ? `\n창 내용: ${asks}` : ""}\n맞는 일이면 아래 [🔐 맥 암호 넣기]를 눌러 암호를 넣어 주세요. 채팅에는 안 남고 맥만 열 수 있게 잠가서 보내요(${mins}분 기다려요).`,
     button,
@@ -149,7 +155,7 @@ export const waitPassword = async (
   const done = async (text: string) => await say(text, { remove_keyboard: true });
   for (const until = Date.now() + ms; Date.now() < until && !isStopped(config); ) {
     await Bun.sleep(2_000);
-    const w = await sheetUp(engine);
+    const w = await sheetUp(engine, inWindow);
     if (!w) {
       await done("맥 암호 창이 닫혔어요. 맥손이 이어서 할게요");
       return true;
@@ -163,7 +169,7 @@ export const waitPassword = async (
       console.log("MAC_PASSWORD_REFUSED not this request");
       continue;
     }
-    const code = await typeInto(config, got.pw);
+    const code = await typeInto(config, got.pw, target);
     if (code !== 0) {
       await say(
         code === 2
@@ -175,7 +181,7 @@ export const waitPassword = async (
       return false;
     }
     await Bun.sleep(2_500);
-    if (!(await sheetUp(engine))) {
+    if (!(await sheetUp(engine, inWindow))) {
       console.log("MAC_PASSWORD_TYPED ok");
       await done("암호를 넣었어요. 맥손이 이어서 할게요");
       return true;
@@ -184,9 +190,9 @@ export const waitPassword = async (
     await say("암호가 틀린 것 같아요. [🔐 맥 암호 넣기]를 다시 눌러 주세요", button);
   }
   // Time is up (지브 2026-12-03): Escape closes the sheet as 허용 안 함, so nothing waits on a password nobody gave.
-  if (!isStopped(config)) await typeInto(config, "", ["--cancel"]).catch(() => 3);
+  if (!isStopped(config)) await typeInto(config, "", ["--cancel", ...target]).catch(() => 3);
   await Bun.sleep(1_500);
-  const left = await sheetUp(engine);
+  const left = await sheetUp(engine, inWindow);
   console.log(`MAC_PASSWORD_TIMEOUT ${left ? "still-open" : "closed"}`);
   await done(
     left
