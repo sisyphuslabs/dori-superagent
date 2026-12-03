@@ -79,6 +79,11 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
   };
   let plan: readonly string[] = [];
   let before: Uint8Array<ArrayBuffer> | undefined;
+  /** Whether this run has done anything but look yet: only then can a password sheet on screen be its own. */
+  let acted = false;
+  /** Password windows and app-window sheets seen before this run acted: left up by an earlier request (2026-12-03). */
+  const stale = new Set<string>();
+  const notedStale = new Set<string>();
   const menus = new Map<string, string>();
   const windows = async (): Promise<Win[]> => ((await e.call("windows")).result as Win[] | undefined) ?? [];
   const snapshotOf = async (id: string): Promise<string> =>
@@ -138,12 +143,22 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     if (d.stopped()) return finish(false, '도리방 "멈춰"로 멈췄어요');
     let wins = await windows();
     // The owner types the password (screen sharing from the phone); the task goes on once the sheet is gone.
+    // A sheet that was already up before this run acted was left by an earlier request: it is not this task's to wait
+    // on, and waiting on it (a minute, then Escape) lost a read-only check overnight (2026-12-03).
     const lock = wins.find((x) => isPasswordApp(x.app));
     if (lock) {
-      if (!d.waitPassword || !(await d.waitPassword(lock.app)))
-        return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
-      history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
-      wins = await windows();
+      if (!acted) stale.add(lock.id);
+      if (stale.has(lock.id)) {
+        if (!notedStale.has(lock.id)) {
+          notedStale.add(lock.id);
+          history.push({ act: "맥 암호 창", result: "이전 요청에서 뜬 창이라 이번 일은 기다리지 않았어요" });
+        }
+      } else {
+        if (!d.waitPassword || !(await d.waitPassword(lock.app)))
+          return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
+        history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
+        wins = await windows();
+      }
     }
     const w = app ? findWindow(wins, app, title) : undefined;
     const titles = w ? wins.filter((x) => x.app === w.app && x.title.trim()).map((x) => x.title) : [];
@@ -151,11 +166,23 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     let snapshot = w ? await snapshotOf(w.id) : "";
     // A password sheet inside the app's own window waits for the owner the same way (지브 2026-12-03).
     if (w && sheetPassword(snapshot)) {
-      if (!d.waitPassword || !(await d.waitPassword(w.app, w.id)))
-        return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
-      history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
-      snapshot = await snapshotOf(w.id);
+      if (!acted) stale.add(w.id);
+      if (!stale.has(w.id)) {
+        if (!d.waitPassword || !(await d.waitPassword(w.app, w.id)))
+          return finish(false, "맥 암호 창이 닫히지 않아서 멈췄어요");
+        history.push({ act: "맥 암호 창", result: "지브가 넣었어요" });
+        snapshot = await snapshotOf(w.id);
+      } else if (!notedStale.has(w.id)) {
+        notedStale.add(w.id);
+        history.push({ act: "맥 암호 창", result: "이전 요청에서 뜬 창이라 이번 일은 기다리지 않았어요" });
+      }
     }
+    // A stale sheet that has gone is forgotten, so a window id the system reuses later is judged anew.
+    for (const id of [...stale])
+      if (id !== lock?.id && id !== w?.id && !wins.some((x) => x.id === id)) {
+        stale.delete(id);
+        notedStale.delete(id);
+      }
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
     const q = prompt(
       goal,
@@ -190,6 +217,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     if (act.do === "look" || act.do === "open" || act.app !== app) title = act.do === "look" ? act.window : undefined;
     app = act.app;
     const r = await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
+    if (act.do !== "look") acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
     if (r.end) return finish(false, r.end.text, r.end.held);
     history.push({ act: actLine(act) + look, result: r.result });
