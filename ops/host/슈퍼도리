@@ -150,7 +150,7 @@ hourly=$(ensure_tab "hourly-loop")
 start_omo "$lead" "lead.md" "" "$LEAD_MODEL"
 start_omo "$duty" "duty.md" ""
 start_cmd "$duty_loop" "cd $REPO && DORI_HOME=\$HOME/.dori-superagent DORI_RUNTIME=hc $HOME/.bun/bin/bun src/cli.ts duty --interval 60" "duty --interval"
-start_cmd "$hourly" "cd $REPO && DORI_HOME=\$HOME/.dori-superagent DORI_RUNTIME=hc $HOME/.bun/bin/bun src/cli.ts loop --max-lanes 2 --max-starts 1" "cli.ts loop"
+start_cmd "$hourly" "cd $REPO && DORI_HOME=\$HOME/.dori-superagent DORI_RUNTIME=hc $HOME/.bun/bin/bun src/cli.ts loop --max-lanes 3 --max-starts 1" "cli.ts loop"
 
 # 재부팅 뒤 빈 셸만 남은 일하던 레인(working)을 그 레인 세션으로 다시 띄운다(대화 유지).
 "$REPO/ops/lane-revive/lane-revive" >> "$HOME_DIR/logs/lane-revive.log" 2>&1 || true
