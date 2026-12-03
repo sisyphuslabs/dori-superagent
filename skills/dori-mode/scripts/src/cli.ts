@@ -14,6 +14,7 @@ import { dorichatCommands } from "./cli-dorichat.ts";
 import { decisionsCommands } from "./cli-decisions.ts";
 import { fixerCommands } from "./cli-fixer.ts";
 import { macCommands } from "./cli-mac.ts";
+import { browserCommands } from "./cli-browser.ts";
 import { notifyCommands } from "./cli-notify.ts";
 import { routeCommands } from "./cli-route.ts";
 import { shortsCommands } from "./cli-shorts.ts";
@@ -95,6 +96,8 @@ const USAGE = `dori <command> [options]
                                        a pay/delete/send/post step waits for 진행 in 도리방; outside Herdr it queues for 맥손
   mac recipe save <name> --app A --steps S [--expect V] | recipe run <name> | recipe list
   mac stop | resume                    the stop switch (도리방 "멈춰" / "재개"); the chord ctrl+alt+shift+escape stops too
+  browser serve | tabs | open --url U | go --url U | snapshot | text | click --ref eN | type --ref eN --text T [--submit] | scroll | back
+                                       도리 손: the Safari extension hand in the owner's Safari (127.0.0.1 bridge)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
   dorichat                             도리방 listener: approval button presses and the owner's text -> lead inbox
   fixer [--dry-run] | fixer pending | fixer go|drop <key>
@@ -166,6 +169,11 @@ const flags = parseArgs({
     app: { type: "string" },
     steps: { type: "string" },
     expect: { type: "string" },
+    file: { type: "string" },
+    url: { type: "string" },
+    ref: { type: "string" },
+    tab: { type: "string" },
+    submit: { type: "boolean" },
   },
 });
 
@@ -186,6 +194,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...decisionsCommands,
   ...notifyCommands,
   ...macCommands,
+  ...browserCommands,
   ...fixerCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;

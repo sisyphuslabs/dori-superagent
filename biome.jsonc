@@ -7,7 +7,15 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/fixtures", "!**/*.md", "!docs/**/*.svg", "!ops/omo-stdin-guard/worker-stdin-guard.js"]
+    "includes": [
+      "**",
+      "!**/fixtures",
+      "!**/*.md",
+      "!docs/**/*.svg",
+      "!ops/omo-stdin-guard/worker-stdin-guard.js",
+      "!skills/dori-mode/scripts/safari-ext/xcode/**",
+      "!skills/dori-mode/scripts/safari-ext/build/**"
+    ]
   },
   "formatter": {
     "enabled": true,
