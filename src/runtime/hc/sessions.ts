@@ -1,5 +1,5 @@
 import type { Exec } from "../exec.ts";
-import type { CreateSpec, SessionInfo, SessionRef } from "../types.ts";
+import { hcRemoteHost, type CreateSpec, type SessionInfo, type SessionRef } from "../types.ts";
 import { hcCall, isKind } from "./exec.ts";
 import { statusWord } from "./probe.ts";
 
@@ -92,12 +92,13 @@ export async function start(exec: Exec, id: string, command: string): Promise<vo
 }
 
 /** This core's live terminals, all of them or those labelled `dori.group=<group>`. */
-export async function list(exec: Exec, group: string | undefined): Promise<SessionInfo[]> {
+export async function list(exec: Exec, group: string | undefined, host?: string): Promise<SessionInfo[]> {
   const result = await hcCall(exec, ["ls", ...(group === undefined ? [] : ["--label", `dori.group=${group}`])]);
   const out: SessionInfo[] = [];
   for (const t of rows(result)) {
     const id = str(t["address"]);
-    if (!isLocal(id) || t["state"] !== "live") continue;
+    if (id === undefined || t["state"] !== "live") continue;
+    if (host === undefined ? !isLocal(id) : hcRemoteHost(id) !== host) continue;
     const [name, cwd, status, agent] = [str(t["name"]), str(t["cwd"]), statusWord(t["status"]), str(t["agent"])];
     out.push({
       ref: { runtime: "hc", id, ...(group === undefined ? {} : { group }) },

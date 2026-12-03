@@ -1,5 +1,7 @@
 import type { Exec } from "../exec.ts";
 import { spawnExec } from "../exec.ts";
+import { Refusal } from "../../refusal.ts";
+import { hcRemoteHost } from "../types.ts";
 import type {
   AgentIdentity,
   CloseScope,
@@ -16,6 +18,7 @@ import type {
 } from "../types.ts";
 import { deliver, keys, read, typeIntoShell } from "./deliver.ts";
 import { probe } from "./probe.ts";
+import { closeRemote, remoteExec } from "./remote.ts";
 import { close, create, list, selfRef, start } from "./sessions.ts";
 
 export type HcRuntimeOptions = {
@@ -54,23 +57,24 @@ export class HcRuntime implements SessionRuntime {
   }
 
   start(ref: SessionRef, command: string): Promise<void> {
+    if (hcRemoteHost(ref.id)) throw new Refusal("Dori does not start processes in a registered remote terminal");
     return start(this.exec, ref.id, command);
   }
 
-  list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]> {
-    return list(this.exec, filter?.group);
+  list(filter?: { readonly group?: string; readonly host?: string }): Promise<readonly SessionInfo[]> {
+    return list(this.exec, filter?.group, filter?.host);
   }
 
   probe(ref: SessionRef): Promise<Probe> {
-    return probe(this.exec, ref.id);
+    return probe(remoteExec(this.exec, ref), ref.id);
   }
 
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string> {
-    return read(this.exec, ref.id, lines, opts?.unwrapped ?? false);
+    return read(remoteExec(this.exec, ref), ref.id, lines, opts?.unwrapped ?? false);
   }
 
   deliver(ref: SessionRef, text: string, opts?: DeliverOptions): Promise<DeliverOutcome> {
-    return deliver(this.exec, ref.id, text, opts);
+    return deliver(remoteExec(this.exec, ref), ref.id, text, opts);
   }
 
   /**
@@ -83,15 +87,18 @@ export class HcRuntime implements SessionRuntime {
   }
 
   typeIntoShell(ref: SessionRef, text: string): Promise<boolean> {
+    if (hcRemoteHost(ref.id)) throw new Refusal("--to-shell is not supported for remote terminals");
     return typeIntoShell(this.exec, ref.id, text);
   }
 
   keys(ref: SessionRef, names: readonly Key[]): Promise<void> {
+    if (hcRemoteHost(ref.id)) throw new Refusal("raw keys are not supported for remote terminals");
     return keys(this.exec, ref.id, names);
   }
 
   /** Kill then remove; hc has no container, so the scope does not change anything. */
   close(ref: SessionRef, _scope?: CloseScope): Promise<void> {
+    if (hcRemoteHost(ref.id)) return closeRemote(this.exec, ref);
     return close(this.exec, ref.id, this.sleep, this.log);
   }
 }

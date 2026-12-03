@@ -7,6 +7,8 @@ export type FakeTerminal = {
   pid?: number;
   title?: string;
   cwd?: string;
+  created_ms?: number;
+  parent?: string | null;
   status: FakeStatus;
   reported: boolean;
   turn: number;
@@ -25,6 +27,8 @@ export type FakeKnobs = {
   sendGarbled?: boolean;
   /** Every `send` throws inside the runner (the process could not be read back). */
   sendThrows?: boolean;
+  /** The host submitted the text but the client never got the reply. */
+  loseSendReceipt?: boolean;
   started?: boolean | null;
   /** How many `rm` calls answer `live` after a kill. */
   liveAfterKill?: number;
@@ -97,26 +101,32 @@ export class FakeHc {
     const [verb, id] = args;
     if (verb === "run") return this.run(args);
     if (verb === "ls") return this.ls(args);
-    const t = id === undefined ? undefined : this.terminals.get(id);
+    const addressed = id === undefined ? undefined : this.terminals.get(id);
+    const byName =
+      addressed === undefined && id?.includes("/")
+        ? [...this.terminals].find(([address, row]) => `${address.split("/")[0]}/${row.name}` === id)
+        : undefined;
+    const t = addressed ?? byName?.[1];
+    const address = byName?.[0] ?? id;
     if (verb === "get" && this.knobs.getError !== undefined) return fail(this.knobs.getError, "get refused");
     if (verb === "read" && this.knobs.readError !== undefined) return fail(this.knobs.readError, "read refused");
-    if (t === undefined || id === undefined) return fail("not_found", `no terminal "${id ?? ""}"`);
+    if (t === undefined || address === undefined) return fail("not_found", `no terminal "${id ?? ""}"`);
     switch (verb) {
       case "get":
-        return ok({ address: id, ...t });
+        return ok({ address, ...t });
       case "read":
         return ok({ text: t.screen ?? "", complete: true, how: "screen" });
       case "send":
-        return this.send(id, t, args);
+        return this.send(address, t, args);
       case "keys":
         return t.state === "finished"
-          ? fail("finished", `${id} has finished`)
+          ? fail("finished", `${address} has finished`)
           : ok({ status: t.status?.state ?? null, turn: t.turn });
       case "kill":
         t.state = "finished";
-        return ok({ address: id, ...t });
+        return ok({ address, ...t });
       case "rm":
-        return this.rm(id, t);
+        return this.rm(address, t);
       default:
         return fail("usage", `unknown verb ${verb ?? ""}`);
     }
@@ -175,6 +185,7 @@ export class FakeHc {
     const text = args[args.length - 1] ?? "";
     this.sent.push({ id, text });
     t.turn += 1;
+    if (k.loseSendReceipt) return fail("unavailable", "link lost after acceptance");
     return ok({ status: t.status?.state ?? null, turn: t.turn, started: k.started === undefined ? true : k.started });
   }
 

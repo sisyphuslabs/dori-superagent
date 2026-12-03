@@ -1,9 +1,9 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
-import { resolveTarget } from "./target.ts";
+import { registeredTarget, resolveTarget } from "./target.ts";
 import { refText } from "./refs.ts";
-import type { AgentStatus, SessionRef } from "./runtime/types.ts";
+import { hcRemoteHost, type AgentStatus, type SessionRef } from "./runtime/types.ts";
 import { migrating } from "./store-journal.ts";
 import type { DeliveryAttempt, QueuedMessage } from "./store-types.ts";
 
@@ -29,7 +29,18 @@ export async function sendOrThrow(
   from: string,
 ): Promise<"DELIVERED" | "QUEUED"> {
   const ref = resolveTarget(d, target);
-  d.store.enqueue(ref, { at: d.now(), from, text });
+  const msg = { at: d.now(), from, text };
+  const dest = d.store.forwardOf(ref) ?? ref;
+  if (dest.runtime === "hc" && hcRemoteHost(dest.id)) {
+    const release = d.store.lockInbox(dest, d.now());
+    if (!release) throw new Refusal("remote inbox is busy; message was not accepted");
+    try {
+      registeredTarget(d, dest);
+      d.store.saveInbox(dest, [...d.store.queued(dest), msg]);
+    } finally {
+      release();
+    }
+  } else d.store.enqueue(ref, msg);
   return (await flushInbox(d, ref)) === "delivered" ? "DELIVERED" : "QUEUED";
 }
 
@@ -64,7 +75,7 @@ export async function tellLead(d: Deps, text: string, from: string): Promise<"DE
  * session whose inbox was forwarded (a migration) is flushed at its new ref, old entries merged in first.
  */
 export async function flushInbox(d: Deps, from: SessionRef): Promise<"delivered" | "queued" | "no-agent" | "held"> {
-  const ref = d.store.forwardOf(from) ?? from;
+  const ref = registeredTarget(d, d.store.forwardOf(from) ?? from);
   if (migrating(d.store.root, from) || migrating(d.store.root, ref)) return "queued";
   if (d.store.queued(ref).length === 0 && !d.store.forwardPending(ref)) return "delivered";
   const release = d.store.lockInbox(ref, d.now());
@@ -82,6 +93,7 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   const all = d.store.queued(ref);
   if (all.length === 0) return "delivered";
   const queued = all.filter((m) => m.attempt?.state !== "ambiguous");
+  if (ref.remote && queued.length !== all.length) return "held";
   const rt = d.runtimes.for(ref);
   // The probe carries the #62 screen check on herdr: an omo with live monitors between turns reads idle.
   const { status } = await rt.probe(ref);
@@ -123,14 +135,22 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       ? (queued[0]?.text ?? "")
       : `${queued.length} messages arrived while you were busy:\n\n` +
         queued.map((m, i) => `(${i + 1}) from ${m.from}:\n${m.text}`).join("\n\n");
-  const out = await rt.deliver(ref, body);
+  // A process can die after hc accepted the send but before it returned. Persist the hold before crossing that boundary.
+  if (ref.remote)
+    settleInbox(d, ref, queued, { at: d.now(), state: "ambiguous", detail: "remote send in progress or interrupted" });
+  const out = await rt.deliver(ref, body).catch((e: unknown) => {
+    if (!ref.remote) throw e;
+    return { kind: "ambiguous" as const, failure: "remote send was interrupted" };
+  });
   switch (out.kind) {
     case "delivered":
       settleInbox(d, ref, queued);
       return "delivered";
     case "no-agent":
+      if (ref.remote) d.store.saveInbox(ref, all);
       return "no-agent";
     case "not-ready":
+      if (ref.remote) d.store.saveInbox(ref, all);
       return "queued";
     case "typed":
     case "ambiguous": {
@@ -192,7 +212,9 @@ async function noticeHeld(d: Deps, ref: SessionRef, batch: readonly QueuedMessag
   const which = batch.map((m) => `from ${m.from} queued ${new Date(m.at).toISOString()}`).join(", ");
   const text =
     `[DELIVERY-AMBIGUOUS ${paneId}] ${batch.length} message(s) (${which}) may or may not have reached the pane; ${why}. ` +
-    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`;
+    (ref.remote
+      ? `Held and not resent. Reconcile against a receiver receipt before using dori inbox ack ${paneId} <index> --receipt REF.`
+      : `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`);
   try {
     await tellLead(d, text, NOTICE_FROM);
   } catch (err) {

@@ -7,7 +7,7 @@ import { Refusal } from "./refusal.ts";
 import { askCheckpoint, capture, type MigrateOpts, type Subject } from "./migrate-capture.ts";
 import { swapAgent, swapLoop } from "./migrate-swap.ts";
 import { refText } from "./refs.ts";
-import type { RuntimeKind, SessionRef } from "./runtime/types.ts";
+import { hcRemoteHost, type RuntimeKind, type SessionRef } from "./runtime/types.ts";
 import {
   createJournal,
   lockMigration,
@@ -110,6 +110,8 @@ async function agentSession(d: Deps, s: Subject, j: MigrateJournal | undefined, 
 }
 
 async function migrateName(d: Deps, name: string, from: SessionRef, opts: MigrateOpts, sub: () => Subject) {
+  if (from.runtime === "hc" && hcRemoteHost(from.id))
+    throw new Refusal("remote hc migration requires a separately verified handoff");
   const j = readJournal(d.store.root, name);
   if (j !== undefined && j.to !== opts.to)
     throw new Refusal(`a migration of ${name} is in progress toward ${j.to}; finish it with --to ${j.to}`);

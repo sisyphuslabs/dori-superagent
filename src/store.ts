@@ -13,7 +13,7 @@ import {
 } from "./inbox-files.ts";
 import { takeInboxLock, takeLock } from "./inbox-lock.ts";
 import { refFromText, refText, sameSession } from "./refs.ts";
-import type { SessionRef } from "./runtime/types.ts";
+import { hcRemoteHost, type SessionRef } from "./runtime/types.ts";
 import {
   KEEP_RUNS,
   KEY_RE,
@@ -82,6 +82,10 @@ export class Store {
     return this.lanes().find((l) => sameSession(l.sessionRef, ref) && l.status !== "done");
   }
 
+  lockLane(key: string, now: number): (() => void) | undefined {
+    return takeInboxLock(join(this.root, "lanes", `${checkedId(key)}.lock`), now);
+  }
+
   /** roles.json holds ref strings (refText), so an older binary still parses it; a bare value is a herdr pane. */
   roles(): Partial<Record<Role, SessionRef>> {
     const raw = this.readJson<Partial<Record<Role, string>>>(join(this.root, "roles.json")) ?? {};
@@ -111,7 +115,7 @@ export class Store {
   }
 
   saveInbox(ref: SessionRef, msgs: readonly QueuedMessage[]): void {
-    writeQueue(this.inboxPath(ref), msgs);
+    writeQueue(this.inboxPath(ref), msgs, ref.runtime === "hc" && hcRemoteHost(ref.id) !== undefined);
   }
 
   /** The session this one's inbox was forwarded to by a migration (its `.forward` marker), or undefined. */

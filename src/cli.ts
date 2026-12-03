@@ -10,12 +10,13 @@ import { defaultDeps, ROLES, type Deps } from "./harness.ts";
 import { ConfigError, hooksSettled } from "./hooks.ts";
 import { send, type SendResult } from "./inbox.ts";
 import { dropQueued, inboxList, releaseHeld, sendToShell } from "./inbox-held.ts";
+import { requirePlacement } from "./placement.ts";
 import { Refusal } from "./refusal.ts";
+import { runRemote } from "./remote-lanes.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
 import { ConfigError as RuntimeConfigError, RuntimeChoiceError } from "./runtime/select.ts";
-import { parseRef } from "./runtime/types.ts";
-import { requirePlacement } from "./placement.ts";
+import { hcRemoteHost, parseRef } from "./runtime/types.ts";
 import type { Role } from "./store-types.ts";
 
 const COMMANDS = new Set([
@@ -34,6 +35,7 @@ const COMMANDS = new Set([
   "loop",
   "backlog",
   "migrate",
+  "remote",
 ]);
 
 /** Prints the line for a delivery that did not land now and returns the exit code: HELD 3, everything else 0. */
@@ -71,11 +73,15 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       if (given !== undefined && ref === undefined)
         throw new Refusal(`${given} is not a session ref (w1:p3, herdr:w1:p3 or hc:t7)`);
       if (ref === undefined) throw new Refusal(`missing session ref (not inside herdr or hc?)\n\n${USAGE}`);
+      if (ref.runtime === "hc" && hcRemoteHost(ref.id)) throw new Refusal("remote hc references cannot own Dori roles");
       d.store.setRole(role, ref);
       console.log(`ROLE ${role}=${refText(ref)}`);
       return 0;
     }
     case "start": {
+      for (const flag of a.flags.keys())
+        if (flag !== "cwd" && flag !== "workspace" && flag !== "brief")
+          throw new Refusal(`unsupported start option --${flag}; use dori remote register for remote roots`);
       const cwd = one(a, "cwd");
       const workspace = one(a, "workspace");
       const brief = need(one(a, "brief"), "--brief");
@@ -117,7 +123,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       }
       if (x === "ack" || x === "resend") {
         const index = Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const paneId = releaseHeld(d, target, index, x);
+        const receipt = one(a, "receipt");
+        const paneId = releaseHeld(d, target, { index, how: x, ...(receipt === undefined ? {} : { receipt }) });
         console.log(
           x === "ack" ? `ACKED ${paneId} ${index}` : `RELEASED ${paneId} ${index}: the next flush delivers it`,
         );
@@ -153,6 +160,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return 0;
     case "migrate":
       return runMigrate(d, a);
+    case "remote":
+      return runRemote(d, a);
     case "status":
       status(d);
       return 0;

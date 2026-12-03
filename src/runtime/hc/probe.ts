@@ -112,7 +112,9 @@ export type HcProbe = { readonly probe: Probe; readonly word: AgentStatus };
 export async function probeWithWord(exec: Exec, id: string): Promise<HcProbe> {
   let parsed: Probe;
   try {
-    parsed = await withOsForeground(exec, parseProbe(await hcCall(exec, ["get", id])));
+    const data = parseProbe(await hcCall(exec, ["get", id]));
+    // A remote terminal's root PID belongs to its host, never to this process table.
+    parsed = id.includes("/") ? data : await withOsForeground(exec, data);
   } catch (e) {
     if (isKind(e, "not_found")) return { probe: { status: "gone", shellInFront: false }, word: "gone" };
     throw e;

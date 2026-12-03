@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { refFromText, sameSession } from "./refs.ts";
-import type { SessionRef } from "./runtime/types.ts";
+import { parseRef, type SessionRef } from "./runtime/types.ts";
 import type { QueuedMessage } from "./store-types.ts";
 
 // Inbox files: one JSONL queue per session. A herdr pane keeps the name it had before runtimes existed (`w1_p3.jsonl`),
@@ -13,15 +13,15 @@ const HC_PREFIX = "hc--";
 const SUFFIX = ".jsonl";
 
 export function inboxFile(root: string, ref: SessionRef): string {
-  const name = ref.runtime === "herdr" ? ref.id.replaceAll(":", "_") : `${HC_PREFIX}${ref.id}`;
+  const name = ref.runtime === "herdr" ? ref.id.replaceAll(":", "_") : `${HC_PREFIX}${encodeURIComponent(ref.id)}`;
   return join(root, "inbox", `${name}${SUFFIX}`);
 }
 
 function refOfFile(name: string): SessionRef {
   const stem = name.slice(0, -SUFFIX.length);
-  return stem.startsWith(HC_PREFIX)
-    ? { runtime: "hc", id: stem.slice(HC_PREFIX.length) }
-    : { runtime: "herdr", id: stem.replaceAll("_", ":") };
+  if (!stem.startsWith(HC_PREFIX)) return { runtime: "herdr", id: stem.replaceAll("_", ":") };
+  const id = decodeURIComponent(stem.slice(HC_PREFIX.length));
+  return parseRef(`hc:${id}`) ?? parseRef(`omo-host:${id}`) ?? { runtime: "hc", id };
 }
 
 /** Every session that has an inbox file, empty or not. */
@@ -38,8 +38,16 @@ export function readQueue(path: string): QueuedMessage[] {
     .map((l) => JSON.parse(l) as QueuedMessage);
 }
 
-export const writeQueue = (path: string, msgs: readonly QueuedMessage[]): void =>
-  writeFileSync(path, msgs.map((m) => `${JSON.stringify(m)}\n`).join(""));
+export function writeQueue(path: string, msgs: readonly QueuedMessage[], atomic: boolean): void {
+  const text = msgs.map((m) => `${JSON.stringify(m)}\n`).join("");
+  if (!atomic) {
+    writeFileSync(path, text);
+    return;
+  }
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, text, { mode: 0o600, flush: true });
+  renameSync(tmp, path);
+}
 
 export const appendQueue = (path: string, msg: QueuedMessage): void => appendFileSync(path, `${JSON.stringify(msg)}\n`);
 

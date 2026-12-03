@@ -19,8 +19,23 @@ export async function startLane(
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(key);
   if (reserved) throw new Refusal(reserved);
+  const release = d.store.lockLane(key, d.now());
+  if (!release) throw new Refusal(`lane ${key} is being registered`);
+  try {
+    return await startLocked(d, key, briefFile, opts);
+  } finally {
+    release();
+  }
+}
+
+async function startLocked(
+  d: Deps,
+  key: string,
+  briefFile: string,
+  opts: { cwd?: string; group?: string },
+): Promise<Lane> {
   const existing = d.store.lane(key);
-  if (existing && existing.status !== "done" && existing.status !== "lost")
+  if (existing && (existing.sessionRef.remote || (existing.status !== "done" && existing.status !== "lost")))
     throw new Refusal(`lane ${key} is already open in ${refText(existing.sessionRef)}`);
   const cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
@@ -125,7 +140,24 @@ export async function done(d: Deps, key: string): Promise<void> {
   const { status: st } = await rt.probe(lane.sessionRef);
   if (st === "working" || st === "blocked" || st === "error")
     throw new Refusal(`lane ${key} pane is ${st}; let it finish first`);
+  if (lane.sessionRef.remote) {
+    const release = d.store.lockInbox(lane.sessionRef, d.now());
+    if (!release) throw new Refusal(`lane ${key} inbox is busy`);
+    try {
+      if (d.store.queued(lane.sessionRef).length !== 0 || d.store.forwardPending(lane.sessionRef))
+        throw new Refusal(`lane ${key} inbox must be reconciled before close`);
+      await rt.close(lane.sessionRef);
+      markDone(d, lane);
+    } finally {
+      release();
+    }
+    return;
+  }
   if (st !== "gone") await rt.close(lane.sessionRef);
+  markDone(d, lane);
+}
+
+function markDone(d: Deps, lane: Lane): void {
   lane.status = "done";
   lane.log.push({ at: d.now(), kind: "done", text: "closed by lead" });
   d.store.saveLane(lane);

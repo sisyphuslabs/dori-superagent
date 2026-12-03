@@ -13,6 +13,13 @@ export type SessionRef = {
   readonly id: string;
   readonly group?: string;
   readonly container?: string;
+  readonly remote?: {
+    readonly name: string;
+    readonly created: number;
+    readonly cwd: string;
+    readonly space: string;
+    readonly lane: string;
+  };
 };
 export type AgentStatus = "idle" | "working" | "blocked" | "error" | "done" | "unknown" | "shell" | "gone";
 export type AgentIdentity = { readonly agent?: string; readonly pgid?: number };
@@ -80,7 +87,7 @@ export interface SessionRuntime {
   create(spec: CreateSpec): Promise<SessionRef>;
   /** herdr: `pane run <id> <command>`. hc: `send <id> <command>` into the shell (no --if: a shell reports no status). */
   start(ref: SessionRef, command: string): Promise<void>;
-  list(filter?: { readonly group?: string }): Promise<readonly SessionInfo[]>;
+  list(filter?: { readonly group?: string; readonly host?: string }): Promise<readonly SessionInfo[]>;
   probe(ref: SessionRef): Promise<Probe>;
   /** herdr: `pane read --source recent` (`recent-unwrapped` when unwrapped). hc: `read`; unwrapped joins rows as wide as the terminal's `cols`. */
   read(ref: SessionRef, lines: number, opts?: ReadOptions): Promise<string>;
@@ -95,22 +102,28 @@ export interface SessionRuntime {
 
 /** Id shape of a bare ref: only a herdr pane `w<ws>:p<pane>` may appear without its prefix. */
 const BARE_HERDR = /^w[0-9A-Za-z]+:p[0-9A-Za-z]+$/;
-/**
- * Id shape after each prefix: a herdr pane, or a local hc terminal address. hc numbers terminals in base 36 (`t7`,
- * `t1b`, `t2h`). Another machine's `<machine>/<address>` is not a ref: the id names the session's inbox file.
- */
-const HC_ADDRESS = /^t[0-9a-z]+$/;
+export const HC_REMOTE_HOST = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+const HC_TERMINAL_ID = /^t[0-9a-z]+$/;
+export function hcRemoteHost(id: string): string | undefined {
+  const [host, terminal, extra] = id.split("/");
+  return extra === undefined && host && terminal && HC_REMOTE_HOST.test(host) && HC_TERMINAL_ID.test(terminal)
+    ? host
+    : undefined;
+}
 /** An omo-host session is named by its durable session id (a UUID), never by the host's per-epoch `rpc-N` handle. */
 const DURABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ID_SHAPES: Readonly<Record<RuntimeKind, RegExp>> = { herdr: BARE_HERDR, hc: HC_ADDRESS, "omo-host": DURABLE_ID };
-const KINDS = Object.keys(ID_SHAPES) as RuntimeKind[];
+const KINDS = ["herdr", "hc", "omo-host"] as const;
 
 /** "herdr:w1:p3", "hc:t7", "omo-host:<uuid>", bare "w1:p3" (herdr). A bare "t7" is NOT a ref (it is a legal lane key); undefined otherwise. */
 export const parseRef: (text: string) => SessionRef | undefined = (text) => {
   for (const runtime of KINDS) {
     if (!text.startsWith(`${runtime}:`)) continue;
     const id = text.slice(runtime.length + 1);
-    return ID_SHAPES[runtime].test(id) ? { runtime, id } : undefined;
+    const valid =
+      runtime === "hc"
+        ? HC_TERMINAL_ID.test(id) || hcRemoteHost(id) !== undefined
+        : (runtime === "herdr" ? BARE_HERDR : DURABLE_ID).test(id);
+    return valid ? { runtime, id } : undefined;
   }
   return BARE_HERDR.test(text) ? { runtime: "herdr", id: text } : undefined;
 };

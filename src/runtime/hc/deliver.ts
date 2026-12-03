@@ -40,6 +40,9 @@ export async function deliver(
   }
   const before = probed.probe;
   if (before.status === "gone" || before.shellInFront) return { kind: "no-agent" };
+  // Remote delivery needs the host's compare-and-send gate, not a screen inference or stale local PID.
+  if (id.includes("/") && (probed.word !== "idle" || before.foreground?.length !== 1 || when !== "idle" || force))
+    return { kind: "not-ready", status: before.status };
   if (!force && (before.status === "blocked" || before.status === "error"))
     return { kind: "not-ready", status: before.status };
   // A terminal that has never reported a usable word (status null: an editor, a program without OSC 7501) used to get
@@ -79,6 +82,8 @@ export async function deliver(
   }
   const turn = typeof result["turn"] === "number" ? result["turn"] : undefined;
   const started = typeof result["started"] === "boolean" ? result["started"] : undefined;
+  if (id.includes("/") && (turn === undefined || !Number.isSafeInteger(turn) || turn < 0))
+    return { kind: "ambiguous", detail: "hc returned no positive send receipt", failure: "missing send receipt" };
   return { kind: "delivered", ...(turn === undefined ? {} : { turn }), ...(started === undefined ? {} : { started }) };
 }
 

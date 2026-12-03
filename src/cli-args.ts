@@ -5,6 +5,9 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori up [--cwd DIR]                         open lead, duty, duty loop and hourly loop sessions
   dori role <lead|duty> [REF]                 register a session (w1:p3, herdr:w1:p3, hc:t7) as lead or duty (default: this one)
   dori start <key> --brief FILE [--cwd DIR]   open a lane: new tab, omo session, brief + lane rules
+  dori remote register <key> --ref hc:HOST/ID --instance NAME --cwd DIR --space SPACE --brief FILE --source REF
+                                             register an existing remote root without starting its agent or sending work
+  dori remote list HOST | probe <key|ref>    list this Dori home's terminals on HOST or verify a registered remote lane
   dori report <key> --text T [--status working|waiting]
   dori ready <key> --text T --evidence LINK [--evidence LINK ...]
   dori send <lead|duty|key|pane> --text T     deliver now, or queue until the pane's agent is idle

@@ -68,9 +68,9 @@ describe("a forwarded inbox (.forward marker)", () => {
     const held = { at: 3, state: "ambiguous" as const, detail: "timeout" };
     d.store.saveInbox(NEW, [{ ...m("held-a", 1), attempt: held }]);
     oldWriter({ ...m("held-b", 2), attempt: held } as ReturnType<typeof m>);
-    expect(releaseHeld(d, "w1:p3", 1, "ack")).toBe("hc:t7");
+    expect(releaseHeld(d, "w1:p3", { index: 1, how: "ack" })).toBe("hc:t7");
     expect(d.store.queued(NEW).map((x) => x.text)).toEqual(["held-b"]);
-    expect(releaseHeld(d, "w1:p3", 1, "resend")).toBe("hc:t7");
+    expect(releaseHeld(d, "w1:p3", { index: 1, how: "resend" })).toBe("hc:t7");
     expect(d.store.queued(NEW)).toEqual([m("held-b", 2)]);
     expect(d.store.queued(OLD)).toEqual([]);
   });
