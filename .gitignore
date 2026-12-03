@@ -5,3 +5,5 @@ node_modules
 .omo/
 evidence/
 skills/dori-mode/scripts/safari-ext/build/
+skills/dori-mode/scripts/safari-ext/xcode/DoriHand/DoriHand Extension/Resources/*.js
+skills/dori-mode/scripts/safari-ext/xcode/DoriHand/DoriHand Extension/Resources/manifest.json

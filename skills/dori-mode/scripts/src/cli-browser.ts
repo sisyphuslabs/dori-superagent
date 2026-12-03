@@ -7,7 +7,7 @@ const OPS: readonly BrowserOp[] = ["tabs", "open", "go", "snapshot", "text", "cl
 const browser: Command = async ({ positionals, opt, values, config }) => {
   const sub = positionals[0] ?? die(`browser serve | ${OPS.join(" | ")}`);
   if (sub === "serve") {
-    const bridge = makeBridge(bridgeToken(config));
+    const bridge = makeBridge(bridgeToken(config), bridgeToken(config, "browser-hand"));
     Bun.serve({ hostname: "127.0.0.1", port: BRIDGE_PORT, idleTimeout: 60, fetch: bridge.fetch });
     console.log(`BROWSER_BRIDGE 127.0.0.1:${BRIDGE_PORT}`);
     return new Promise<void>(() => {});

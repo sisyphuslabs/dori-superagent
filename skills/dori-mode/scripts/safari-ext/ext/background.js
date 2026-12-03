@@ -1,6 +1,8 @@
 // 도리 손 (background): asks the Mac's dori bridge for the next command, runs it in Safari, posts the result back.
 // The bridge listens on 127.0.0.1 only and takes polls only from an extension origin, so a web page cannot drive it.
 const BASE = "http://127.0.0.1:47613";
+// DORI_HAND_TOKEN is put on the first line of the built copy by safari-ext/build.sh from the Mac's secrets (never committed).
+const H = { headers: { "x-dori-hand": DORI_HAND_TOKEN } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const tabOf = async (args) => {
@@ -52,8 +54,9 @@ const ops = {
 const loop = async () => {
   for (;;) {
     try {
-      const r = await fetch(`${BASE}/poll`);
-      if (r.status !== 200) continue;
+      const r = await fetch(`${BASE}/poll`, H);
+      if (r.status === 204) continue;
+      if (r.status !== 200) throw new Error(`poll ${r.status}`);
       const c = await r.json();
       const run = ops[c.op];
       const out = run
@@ -62,8 +65,10 @@ const loop = async () => {
             (e) => ({ ok: false, error: String((e && e.message) || e) }),
           )
         : { ok: false, error: `unknown op ${c.op}` };
-      await fetch(`${BASE}/result`, { method: "POST", body: JSON.stringify({ id: c.id, ...out }) });
-    } catch {
+      await fetch(`${BASE}/result`, { ...H, method: "POST", body: JSON.stringify({ id: c.id, ...out }) });
+    } catch (e) {
+      // Tell the bridge why, so a failure here is visible on the Mac (GET: works even when a POST would not).
+      fetch(`${BASE}/log?e=${encodeURIComponent(String((e && e.message) || e)).slice(0, 300)}`, H).catch(() => {});
       await sleep(3000);
     }
   }
