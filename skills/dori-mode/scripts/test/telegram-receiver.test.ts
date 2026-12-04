@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { runTelegramInbound } from "../src/cli-telegram.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { Telegram } from "../src/messenger/telegram.ts";
-import { telegramChannel } from "../src/messenger/telegram-channel.ts";
+import { postAnswer } from "../src/messenger/channel.ts";
+import { MAX_TELEGRAM_CHARS, telegramChannel } from "../src/messenger/telegram-channel.ts";
 import {
   CHAT,
   clock,
@@ -203,10 +204,28 @@ test("a real forum topic keeps its message_thread_id", async () => {
   expect(sent[0]).toMatchObject({ chat_id: -100123, message_thread_id: 12 });
 });
 
-test("an answer quoting $( is posted, with the look-alike that keeps it readable", async () => {
+test("an answer quoting $( is posted, only that sequence rewritten, and code spans kept", async () => {
   const { sent, channel } = channelRecorder();
-  await channel.post({ platform: "telegram", room: "42", messageId: "1" }, "실행은 $(whoami) 로 확인", true);
+  await channel.post(
+    { platform: "telegram", room: "42", messageId: "1" },
+    "실행은 $(whoami) 이고 `code` 는 그대로",
+    true,
+  );
   expect(sent).toHaveLength(1);
   expect(String(sent[0]?.["text"])).toContain("$ (whoami)");
   expect(String(sent[0]?.["text"])).not.toContain("$(");
+  expect(String(sent[0]?.["text"])).toContain("`code`");
+});
+
+test("an answer past Telegram's 4096 limit is split into two sends", async () => {
+  const { sent, channel } = channelRecorder();
+  expect(channel.limit).toBe(MAX_TELEGRAM_CHARS);
+  await postAnswer(
+    channel,
+    { platform: "telegram", room: "42", messageId: "1" },
+    "가".repeat(MAX_TELEGRAM_CHARS + 100),
+  );
+  expect(sent).toHaveLength(2);
+  expect(String(sent[0]?.["text"])).toContain("…(이어서)");
+  expect(String(sent[1]?.["text"])).not.toContain("…(이어서)");
 });

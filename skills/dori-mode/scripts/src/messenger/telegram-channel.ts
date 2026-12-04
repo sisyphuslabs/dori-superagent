@@ -3,18 +3,24 @@
  * beside the question instead of in General. Telegram takes an answer whole, so no body is cut.
  */
 import type { Channel, RoomMessage } from "./channel.ts";
-import { forPane, promptOf, roomWhere } from "./channel.ts";
+import { promptOf, roomWhere } from "./channel.ts";
 import type { Telegram } from "./telegram.ts";
+
+/** Telegram rejects a message body past 4096 characters; the shared splitter cuts on this. */
+export const MAX_TELEGRAM_CHARS = 4096;
 
 /**
  * `Telegram.send` refuses any body containing `$(`, because that text is unsafe to hand to a shell — but an answer is
- * posted, never executed, and the pane quotes shell snippets often. The same look-alike rewrite `forPane` uses keeps
- * the answer readable and sendable instead of dropping it.
+ * posted, never executed, and the pane quotes shell snippets often. Only that one sequence is rewritten: the backtick
+ * look-alike `forPane` applies is for typing into the pane, and rewriting it here would break a code span in a reply.
  */
-const safeForTelegram = (text: string): string => (text.includes("$(") ? forPane(text) : text);
+const safeForTelegram = (text: string): string => text.replace(/\$\(/g, "$ (");
 
 export const telegramChannel = (tg: Telegram): Channel => ({
   platform: "telegram",
+  // Telegram's own limit for one message body is 4096 characters. Without a limit here the shared splitter would never
+  // cut, and Telegram rejects an over-long body outright — the answer is lost.
+  limit: MAX_TELEGRAM_CHARS,
   prompt: (m: RoomMessage, sessionPath: string) =>
     promptOf({
       where: roomWhere("텔레 수신", m, "채팅"),
