@@ -16,7 +16,6 @@ const BOOT_SLACK_MS = 5_000;
 /** This machine's boot instant, as omo stamps it into a holder record: process start minus uptime, floored to the second. */
 export const thisBootAtMs = (): number => Math.floor((Date.now() - uptime() * 1000) / 1000) * 1000;
 
-<<<<<<< HEAD
 /** Directories whose read already failed loudly, so a poll every 1.5s does not repeat the same line about one of them. */
 const reported = new Set<string>();
 
@@ -33,18 +32,6 @@ const readDir = (path: string): string[] => {
       reported.add(path);
       console.error(`session dir unreadable: ${path}: ${(e as Error).message}`);
     }
-=======
-/** Why a directory could not be listed, as one line for the operator's note; undefined for a directory that is not there. */
-export type ListFailure = (path: string, error: string) => void;
-
-const listDir = (path: string, onError: ListFailure | undefined): string[] => {
-  try {
-    return readdirSync(path);
-  } catch (e) {
-    // A missing directory is "nothing here"; anything else is a reason the answer could not be found, and saying only
-    // "no session log" would hide it.
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") onError?.(path, (e as Error).message);
->>>>>>> 732e9dc (fix(메신저): 판 이름 못 찾았을 때 남기는 한 줄을 시험으로 고정하고, 판 찾기에서 군더더기를 걷어낸다)
     return [];
   }
 };
@@ -64,34 +51,25 @@ const holderPid = (path: string, boot: number): number | undefined => {
 };
 
 /** The one session log omo holds for one of `pids` in `cwd`, or undefined when none does or more than one does. */
-<<<<<<< HEAD
 export const sessionLogOfPids = (sessionsDir: string, cwd: string, pids: readonly number[]): string | undefined => {
-=======
-export const sessionLogOfPids = (
-  sessionsDir: string,
-  cwd: string,
-  pids: readonly number[],
-  onListFailure?: ListFailure,
-): string | undefined => {
->>>>>>> 732e9dc (fix(메신저): 판 이름 못 찾았을 때 남기는 한 줄을 시험으로 고정하고, 판 찾기에서 군더더기를 걷어낸다)
   const dir = sessionDirFor(sessionsDir, cwd);
   const holders = join(dir, HOLDER_DIR);
   const boot = thisBootAtMs();
   const held = new Set<string>();
-  for (const id of listDir(holders, onListFailure)) {
+  for (const id of readDir(holders)) {
     let sessionId: string;
     try {
       sessionId = decodeURIComponent(id);
     } catch {
       continue;
     }
-    for (const record of listDir(join(holders, id), onListFailure)) {
+    for (const record of readDir(join(holders, id))) {
       const pid = holderPid(join(holders, id, record), boot);
       if (pid !== undefined && pids.includes(pid)) held.add(sessionId);
     }
   }
   if (held.size !== 1) return undefined;
   const [sessionId] = [...held];
-  const name = listDir(dir, onListFailure).find((file) => file.endsWith(`_${sessionId}.jsonl`));
+  const name = readDir(dir).find((file) => file.endsWith(`_${sessionId}.jsonl`));
   return name === undefined ? undefined : join(dir, name);
 };
