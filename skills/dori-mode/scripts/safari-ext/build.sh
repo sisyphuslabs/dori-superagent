@@ -22,7 +22,12 @@ fi
 cd "$here/xcode/DoriHand"
 xcodebuild -project DoriHand.xcodeproj -scheme DoriHand -configuration Release -derivedDataPath "$here/build" \
   "${sign[@]}" build | grep -E "^error|BUILD (SUCCEEDED|FAILED)"
-rm -rf "$HOME/Applications/DoriHand.app"
-mv "$here/build/Build/Products/Release/DoriHand.app" "$HOME/Applications/DoriHand.app"
+# The installed app is updated in place, never removed first: Safari turns 도리 손 off the moment its app is gone,
+# even for the second it takes to move the new one in (2026-12-04, "Unable to find this application extension record").
+built="$here/build/Build/Products/Release/DoriHand.app"
+mkdir -p "$HOME/Applications/DoriHand.app"
+rsync -a --delete "$built/" "$HOME/Applications/DoriHand.app/"
+rm -rf "$built"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HOME/Applications/DoriHand.app"
 open -g "$HOME/Applications/DoriHand.app"
 echo "DORI_HAND_INSTALLED $(plutil -extract version raw "$here/ext/manifest.json" 2>/dev/null || grep -o '"version": "[^"]*"' "$here/ext/manifest.json")"
