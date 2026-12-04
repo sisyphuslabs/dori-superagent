@@ -1,11 +1,11 @@
-import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import { sessionPathForPane } from "../src/messenger/discord-pane.ts";
-import { thisBootAtMs } from "../src/messenger/session-log.ts";
+import { sessionLogOfPids, thisBootAtMs } from "../src/messenger/session-log.ts";
 import type { ChosenRuntimes } from "../src/run.ts";
 
 const CWD = "/Users/jib/.dori-superagent";
@@ -38,16 +38,19 @@ const session = (sessionsDir: string, started: string, id: string, pid: number):
 };
 
 type FakePane = { readonly id: string; readonly name?: string; readonly cwd: string; readonly pid?: number };
+/** `ok`: the agent is the probe's foreground process. `pgid`: the probe names only the process group. */
+type ProbeMode = "ok" | "pgid" | "fails";
 
-const paneRuntime = (panes: readonly FakePane[], probe: "ok" | "fails" = "ok") =>
+const paneRuntime = (panes: readonly FakePane[], mode: ProbeMode = "ok") =>
   ({
     for: () => ({
       list: async () => panes.map(({ pid: _pid, ...pane }) => ({ ref: { runtime: "hc", id: pane.id }, ...pane })),
       probe: async (ref: { readonly id: string }) => {
-        if (probe === "fails") throw new Error("hc get failed");
+        if (mode === "fails") throw new Error("hc get failed");
         const pane = panes.find((p) => p.id === ref.id);
-        return pane?.pid === undefined
-          ? { status: "idle" as const, shellInFront: false }
+        if (pane?.pid === undefined) return { status: "idle" as const, shellInFront: false };
+        return mode === "pgid"
+          ? { status: "idle" as const, shellInFront: false, pgid: pane.pid }
           : {
               status: "idle" as const,
               shellInFront: false,
@@ -82,13 +85,60 @@ test("a newer session file from another lane in the same cwd is never read as th
     expect(await sessionPathForPane(configFor(stateDir), rts)).toBe(room);
   }));
 
-test("a pane addressed by an id that a restart moved still finds its own session", () =>
+test("the pane is found by its bare name and by its prefixed address alike", () =>
   withState(async (stateDir) => {
     const sessionsDir = join(stateDir, "sessions");
     const room = session(sessionsDir, "2026-12-04T06-21-20-145Z", DISCORD_ID, ROOM_PID);
     const rts = paneRuntime([{ id: ROOM, name: "discord-chat", cwd: CWD, pid: ROOM_PID }]);
     expect(await sessionPathForPane(configFor(stateDir, "discord-chat"), rts)).toBe(room);
     expect(await sessionPathForPane(configFor(stateDir, `hc:${ROOM}`), rts)).toBe(room);
+  }));
+
+test("a probe naming only the process group still finds the pane's session", () =>
+  withState(async (stateDir) => {
+    const sessionsDir = join(stateDir, "sessions");
+    const room = session(sessionsDir, "2026-12-04T06-21-20-145Z", DISCORD_ID, ROOM_PID);
+    const rts = paneRuntime([{ id: ROOM, name: "discord-chat", cwd: CWD, pid: ROOM_PID }], "pgid");
+    expect(await sessionPathForPane(configFor(stateDir), rts)).toBe(room);
+  }));
+
+test("the pane is listed once, and the probe's cwd names the session dir", () =>
+  withState(async (stateDir) => {
+    const sessionsDir = join(stateDir, "sessions");
+    const room = session(sessionsDir, "2026-12-04T06-21-20-145Z", DISCORD_ID, ROOM_PID);
+    let lists = 0;
+    const rts = {
+      for: () => ({
+        // The listing names another cwd and no process at all: only the probe's own cwd and pids can find the session.
+        list: async () => {
+          lists++;
+          return [{ ref: { runtime: "hc", id: ROOM }, name: "discord-chat", cwd: "/somewhere/else" }];
+        },
+        probe: async () => ({ status: "idle" as const, shellInFront: false, cwd: CWD, pgid: ROOM_PID }),
+      }),
+    } as unknown as ChosenRuntimes;
+    expect(await sessionPathForPane(configFor(stateDir), rts)).toBe(room);
+    expect(lists).toBe(1);
+  }));
+
+test("a session directory that cannot be read is reported once, not taken for no holder", () =>
+  withState(async (stateDir) => {
+    // root reads a directory whose mode forbids it, so the failure cannot be staged there.
+    if (process.getuid?.() === 0) return;
+    const sessionsDir = join(stateDir, "sessions");
+    const dir = sessionDir(sessionsDir);
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o000);
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(sessionLogOfPids(sessionsDir, CWD, [ROOM_PID])).toBeUndefined();
+      expect(sessionLogOfPids(sessionsDir, CWD, [ROOM_PID])).toBeUndefined();
+      expect(errors.mock.calls).toHaveLength(1);
+      expect(String(errors.mock.calls[0]?.[0])).toContain("session dir unreadable");
+    } finally {
+      errors.mockRestore();
+      chmodSync(dir, 0o755);
+    }
   }));
 
 test("without a holder record for the pane's agent, no session log is guessed", () =>

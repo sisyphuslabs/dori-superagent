@@ -54,7 +54,7 @@ const askLane = async (
   inbound: Inbound,
   clock: Clock,
 ): Promise<string | undefined> => {
-  const ref = await resolveLeadRef(config, rts).catch(() => undefined);
+  const ref = (await resolveLeadRef(config, rts).catch(() => undefined))?.ref;
   if (!ref) return undefined;
   const sessionLog = await sessionPath();
   if (!sessionLog) return undefined;

@@ -1,4 +1,4 @@
-import type { SessionRef } from "../../../../../src/runtime/types.ts";
+import type { SessionInfo, SessionRef } from "../../../../../src/runtime/types.ts";
 import type { DoriConfig } from "../config.ts";
 import { type ChosenRuntimes, run, runtimesOf } from "../run.ts";
 import { sessionLogOfPids } from "./session-log.ts";
@@ -14,17 +14,19 @@ const leadRef = (config: Pick<DoriConfig, "leadPane" | "runtime">): SessionRef |
   return { runtime: config.runtime ?? "hc", id: raw };
 };
 
+/**
+ * The live session the configured `leadPane` names — by address, else by name — with what the runtime's listing said
+ * about it, so a caller that needs its cwd does not list the panes a second time.
+ */
 export const resolveLeadRef = async (
   config: Pick<DoriConfig, "leadPane" | "runtime">,
   rts: ChosenRuntimes,
-): Promise<SessionRef | undefined> => {
+): Promise<SessionInfo | undefined> => {
   const ref = leadRef(config);
   if (ref === undefined) return undefined;
   const name = ref.id.toLowerCase();
   const live = await rts.for(ref).list();
-  const byAddress = live.find((s) => s.ref.id === ref.id);
-  if (byAddress) return byAddress.ref;
-  return live.find((s) => s.name?.toLowerCase() === name)?.ref;
+  return live.find((s) => s.ref.id === ref.id) ?? live.find((s) => s.name?.toLowerCase() === name);
 };
 
 /**
@@ -36,16 +38,16 @@ export const sessionPathForPane = async (
   config: Pick<DoriConfig, "leadPane" | "sessionsDir" | "defaultCwd" | "runtime">,
   rts: ChosenRuntimes = runtimesOf({ run, clock: { now: () => Date.now(), sleep: (ms) => Bun.sleep(ms) }, config }),
 ): Promise<string | undefined> => {
-  const ref = await resolveLeadRef(config, rts);
-  if (ref === undefined) return undefined;
-  const rt = rts.for(ref);
-  const cwd = (await rt.list()).find((s) => s.ref.id === ref.id)?.cwd ?? config.defaultCwd;
+  const info = await resolveLeadRef(config, rts);
+  if (info === undefined) return undefined;
+  const rt = rts.for(info.ref);
   let probe: Awaited<ReturnType<typeof rt.probe>>;
   try {
-    probe = await rt.probe(ref);
+    probe = await rt.probe(info.ref);
   } catch {
     return undefined;
   }
+  const cwd = probe.cwd ?? info.cwd ?? config.defaultCwd;
   const pids = [
     ...(probe.foreground ?? []).flatMap((p) => (p.pid === undefined ? [] : [p.pid])),
     ...(probe.pgid === undefined ? [] : [probe.pgid]),

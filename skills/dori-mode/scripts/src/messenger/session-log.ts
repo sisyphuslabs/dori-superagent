@@ -8,8 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
 
-const sessionDir = (sessionsDir: string, cwd: string): string =>
-  `${sessionsDir}/--${cwd.replace(/^\//, "").replace(/\//g, "-")}--`;
+import { sessionDirFor } from "../session-id.ts";
 
 const HOLDER_DIR = "session-holders";
 const BOOT_SLACK_MS = 5_000;
@@ -17,10 +16,22 @@ const BOOT_SLACK_MS = 5_000;
 /** This machine's boot instant, as omo stamps it into a holder record: process start minus uptime, floored to the second. */
 export const thisBootAtMs = (): number => Math.floor((Date.now() - uptime() * 1000) / 1000) * 1000;
 
+/** Directories whose read already failed loudly, so a poll every 1.5s does not repeat the same line about one of them. */
+const reported = new Set<string>();
+
+/**
+ * A directory's entries. A directory that is not there is the ordinary case: no session was ever held at this path.
+ * Any other failure (permissions, IO) hides sessions that may exist, so it is reported once instead of reading as "no
+ * holder" and leaving the room's message handed over to nothing. A transcript is never taken for an answer.
+ */
 const readDir = (path: string): string[] => {
   try {
     return readdirSync(path);
-  } catch {
+  } catch (e) {
+    if ((e as { code?: unknown }).code !== "ENOENT" && !reported.has(path)) {
+      reported.add(path);
+      console.error(`session dir unreadable: ${path}: ${(e as Error).message}`);
+    }
     return [];
   }
 };
@@ -41,7 +52,7 @@ const holderPid = (path: string, boot: number): number | undefined => {
 
 /** The one session log omo holds for one of `pids` in `cwd`, or undefined when none does or more than one does. */
 export const sessionLogOfPids = (sessionsDir: string, cwd: string, pids: readonly number[]): string | undefined => {
-  const dir = sessionDir(sessionsDir, cwd);
+  const dir = sessionDirFor(sessionsDir, cwd);
   const holders = join(dir, HOLDER_DIR);
   const boot = thisBootAtMs();
   const held = new Set<string>();

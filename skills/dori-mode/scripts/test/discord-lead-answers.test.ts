@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,6 +32,25 @@ const config = (stateDir: string): DoriConfig => ({
   discordSelfId: "dori-id",
 });
 
+const assistant = (text: string) =>
+  `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
+
+const repliesFor = (
+  http: Http,
+  stateDir: string,
+  leadPane: string,
+  rts: ChosenRuntimes,
+  rest: { readonly pollMs?: number; readonly sessionPath?: () => Promise<string | undefined> } = {},
+) =>
+  startDiscordReplies(
+    new Discord(http, { now: () => 0, sleep: async () => {} }, "t"),
+    stateDir,
+    { ...config(stateDir), leadPane },
+    rest.sessionPath,
+    rts,
+    rest.pollMs,
+  );
+
 const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "discord-lead-answers-"));
   try {
@@ -44,8 +63,6 @@ const withState = async (run: (stateDir: string) => Promise<void> | void): Promi
 test("a message enqueued while the lead is working still posts that message's own answer", () =>
   withState(async (stateDir) => {
     const sessionLog = join(stateDir, "lead.jsonl");
-    const assistant = (text: string) =>
-      `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
     writeFileSync(sessionLog, assistant("첫 답"));
     const { http, seen } = fakeHttp(() => ok({ id: "99" }));
     // The pane is working and then goes idle: the test double stands in for the runtime's own list, so the reply loop
@@ -58,13 +75,7 @@ test("a message enqueued while the lead is working still posts that message's ow
         read: async () => "",
       }),
     } as unknown as ChosenRuntimes;
-    const replies = startDiscordReplies(
-      new Discord(http, { now: () => 0, sleep: async () => {} }, "t"),
-      stateDir,
-      { ...config(stateDir), leadPane: "hc:t1t" },
-      undefined,
-      rts,
-    );
+    const replies = repliesFor(http, stateDir, "hc:t1t", rts);
     try {
       appendFileSync(sessionLog, assistant("이 메시지의 답"));
       expect(await replies.enqueue({ channel: "c1", messageId: "10", sessionPath: sessionLog })).toBe(true);
@@ -83,8 +94,6 @@ test("a message enqueued while the lead is working still posts that message's ow
 test("the line the pane writes first is not the answer: the room gets the last one, once the turn is over", () =>
   withState(async (stateDir) => {
     const sessionLog = join(stateDir, "lead.jsonl");
-    const assistant = (text: string) =>
-      `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
     writeFileSync(sessionLog, "");
     const { http, seen } = fakeHttp(() => ok({ id: "99" }));
     let status = "idle";
@@ -99,14 +108,7 @@ test("the line the pane writes first is not the answer: the room gets the last o
         read: async () => "",
       }),
     } as unknown as ChosenRuntimes;
-    const replies = startDiscordReplies(
-      new Discord(http, { now: () => 0, sleep: async () => {} }, "t"),
-      stateDir,
-      { ...config(stateDir), leadPane: "hc:t74" },
-      undefined,
-      rts,
-      10,
-    );
+    const replies = repliesFor(http, stateDir, "hc:t74", rts, { pollMs: 10 });
     try {
       expect(await replies.enqueue({ channel: "c1", messageId: "11", sessionPath: sessionLog })).toBe(true);
       status = "working";
@@ -150,17 +152,38 @@ test("the room's pane is found by its name when a restart gave it a new address"
         }),
       }),
     } as unknown as ChosenRuntimes;
-    const config: DoriConfig = {
-      ...defaultConfig(stateDir),
-      runtime: "hc",
-      leadPane: "discord-chat",
-      sessionsDir,
-      defaultCwd: "/Users/jib/.dori-superagent/workspace",
-    };
-    expect(await sessionPathForPane(config, rts)).toBe(roomLog);
+    const base = { ...defaultConfig(stateDir), runtime: "hc" as const, leadPane: "discord-chat", sessionsDir };
+    const roomCwd = "/Users/jib/.dori-superagent/workspace";
+    expect(await sessionPathForPane({ ...base, defaultCwd: roomCwd }, rts)).toBe(roomLog);
     // A pane whose agent process holds no session, and a name nothing carries, both get no path rather than a guess.
-    expect(await sessionPathForPane({ ...config, leadPane: "hc:t1t", defaultCwd: "/tmp/lead" }, rts)).toBeUndefined();
-    expect(await sessionPathForPane({ ...config, leadPane: "nobody" }, rts)).toBeUndefined();
+    expect(await sessionPathForPane({ ...base, leadPane: "hc:t1t", defaultCwd: "/tmp/lead" }, rts)).toBeUndefined();
+    expect(await sessionPathForPane({ ...base, leadPane: "nobody", defaultCwd: roomCwd }, rts)).toBeUndefined();
+  }));
+
+test("a room message with no log for the pane is logged as not handed over", () =>
+  withState(async (stateDir) => {
+    const { http, seen } = fakeHttp(() => ok({ id: "99" }));
+    // No session log for the room's pane: the message would be dropped without a word, so a line is left for the operator.
+    const rts = { for: () => ({ list: async () => [] }) } as unknown as ChosenRuntimes;
+    const replies = repliesFor(http, stateDir, "hc:t1t", rts, { sessionPath: async () => undefined });
+    try {
+      const handed = await replies.enqueueResolved({
+        source: "guild",
+        channel: "c1",
+        guild: "g1",
+        messageId: "31",
+        author: "지브",
+        authorIsBot: false,
+        text: "이거 봐줘",
+      });
+      expect(handed).toBe(false);
+    } finally {
+      replies.stop();
+    }
+    expect(readFileSync(join(stateDir, "discord-replies.log"), "utf8")).toContain(
+      "no session log for the room's pane; 31 not handed over",
+    );
+    expect(posts(seen)).toHaveLength(0);
   }));
 
 test("a room message quoting code still reaches the lane, with look-alikes for the backtick and $(", () =>
@@ -179,14 +202,7 @@ test("a room message quoting code still reaches the lane, with look-alikes for t
       }),
     } as unknown as ChosenRuntimes;
     const { http } = fakeHttp(() => ok({ id: "99" }));
-    const replies = startDiscordReplies(
-      new Discord(http, { now: () => 0, sleep: async () => {} }, "t"),
-      stateDir,
-      { ...config(stateDir), leadPane: "hc:t74" },
-      undefined,
-      rts,
-      10,
-    );
+    const replies = repliesFor(http, stateDir, "hc:t74", rts, { pollMs: 10 });
     try {
       const ok = await replies.enqueue({
         channel: "c1",
@@ -206,8 +222,6 @@ test("a room message quoting code still reaches the lane, with look-alikes for t
 test("several messages handed over in one turn get the turn's one answer once, not once each", () =>
   withState(async (stateDir) => {
     const sessionLog = join(stateDir, "lead.jsonl");
-    const assistant = (text: string) =>
-      `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
     writeFileSync(sessionLog, "");
     const { http, seen } = fakeHttp(() => ok({ id: "99" }));
     let status = "working";
@@ -218,14 +232,7 @@ test("several messages handed over in one turn get the turn's one answer once, n
         read: async () => "",
       }),
     } as unknown as ChosenRuntimes;
-    const replies = startDiscordReplies(
-      new Discord(http, { now: () => 0, sleep: async () => {} }, "t"),
-      stateDir,
-      { ...config(stateDir), leadPane: "hc:t77" },
-      undefined,
-      rts,
-      10,
-    );
+    const replies = repliesFor(http, stateDir, "hc:t77", rts, { pollMs: 10 });
     try {
       for (const id of ["21", "22", "23", "24"])
         expect(await replies.enqueue({ channel: "c1", messageId: id, sessionPath: sessionLog })).toBe(true);

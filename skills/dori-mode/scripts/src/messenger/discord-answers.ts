@@ -51,7 +51,8 @@ export const startDiscordReplies = (
   const path = pendingPath(stateDir);
   // The named pane is looked up again whenever the reply loop needs it: a lane renamed or reopened gets a new address,
   // and the name is what stays the same.
-  const target = async (): Promise<SessionRef | undefined> => await resolveLeadRef(config, rts).catch(() => undefined);
+  const target = async (): Promise<SessionRef | undefined> =>
+    (await resolveLeadRef(config, rts).catch(() => undefined))?.ref;
   let stopped = false;
   const posted = new Set<string>();
 
