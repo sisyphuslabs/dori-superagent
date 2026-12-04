@@ -1,7 +1,7 @@
 import type { SessionRef } from "../../../../../src/runtime/types.ts";
 import type { DoriConfig } from "../config.ts";
 import { type ChosenRuntimes, run, runtimesOf } from "../run.ts";
-import { newestSessionLog } from "./session-log.ts";
+import { sessionLogOfPids } from "./session-log.ts";
 
 const leadRef = (config: Pick<DoriConfig, "leadPane" | "runtime">): SessionRef | undefined => {
   const raw = config.leadPane.trim();
@@ -27,14 +27,28 @@ export const resolveLeadRef = async (
   return live.find((s) => s.name?.toLowerCase() === name)?.ref;
 };
 
-export const sessionPathFor = (sessionsDir: string, cwd: string): Promise<string | undefined> =>
-  newestSessionLog(run, sessionsDir, cwd);
-
+/**
+ * The pane's own session log, found through the agent process it has in front: on 2026-12-04 a lane that opened later in
+ * the same cwd took the newest file's place and the room's answer was read there, where it was not. No pane, no agent
+ * pid, or two sessions held by it all answer undefined; not finding the log beats reading someone else's.
+ */
 export const sessionPathForPane = async (
   config: Pick<DoriConfig, "leadPane" | "sessionsDir" | "defaultCwd" | "runtime">,
   rts: ChosenRuntimes = runtimesOf({ run, clock: { now: () => Date.now(), sleep: (ms) => Bun.sleep(ms) }, config }),
 ): Promise<string | undefined> => {
   const ref = await resolveLeadRef(config, rts);
-  const cwd = ref === undefined ? undefined : (await rts.for(ref).list()).find((s) => s.ref.id === ref.id)?.cwd;
-  return sessionPathFor(config.sessionsDir, cwd ?? config.defaultCwd);
+  if (ref === undefined) return undefined;
+  const rt = rts.for(ref);
+  const cwd = (await rt.list()).find((s) => s.ref.id === ref.id)?.cwd ?? config.defaultCwd;
+  let probe: Awaited<ReturnType<typeof rt.probe>>;
+  try {
+    probe = await rt.probe(ref);
+  } catch {
+    return undefined;
+  }
+  const pids = [
+    ...(probe.foreground ?? []).flatMap((p) => (p.pid === undefined ? [] : [p.pid])),
+    ...(probe.pgid === undefined ? [] : [probe.pgid]),
+  ];
+  return pids.length === 0 ? undefined : sessionLogOfPids(config.sessionsDir, cwd, pids);
 };

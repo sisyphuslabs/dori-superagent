@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import { startDiscordReplies } from "../src/messenger/discord-answers.ts";
 import { sessionPathForPane } from "../src/messenger/discord-pane.ts";
+import { thisBootAtMs } from "../src/messenger/session-log.ts";
 import { Discord } from "../src/messenger/discord.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import type { ChosenRuntimes } from "../src/run.ts";
@@ -128,14 +129,25 @@ test("the room's pane is found by its name when a restart gave it a new address"
   withState(async (stateDir) => {
     const sessionsDir = join(stateDir, "sessions");
     const dir = join(sessionsDir, "--Users-jib-.dori-superagent-workspace--");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "2026-11-17T10-00-00-000Z_01234567-89ab-cdef-0123-456789abcdef.jsonl"), "");
+    const id = "01234567-89ab-cdef-0123-456789abcdef";
+    const roomLog = join(dir, `2026-11-17T10-00-00-000Z_${id}.jsonl`);
+    mkdirSync(join(dir, "session-holders", id), { recursive: true });
+    writeFileSync(roomLog, "");
+    writeFileSync(
+      join(dir, "session-holders", id, "4242.json"),
+      JSON.stringify({ pid: 4242, bootAtMs: thisBootAtMs() }),
+    );
     const rts = {
       for: () => ({
         list: async () => [
           { ref: { runtime: "hc", id: "t1t" }, name: "lead", cwd: "/tmp/lead" },
           { ref: { runtime: "hc", id: "t99" }, name: "discord-chat", cwd: "/Users/jib/.dori-superagent/workspace" },
         ],
+        probe: async (ref: { readonly id: string }) => ({
+          status: "idle" as const,
+          shellInFront: false,
+          ...(ref.id === "t99" ? { foreground: [{ name: "omo", argv: ["omo"], pid: 4242 }] } : {}),
+        }),
       }),
     } as unknown as ChosenRuntimes;
     const config: DoriConfig = {
@@ -145,15 +157,10 @@ test("the room's pane is found by its name when a restart gave it a new address"
       sessionsDir,
       defaultCwd: "/Users/jib/.dori-superagent/workspace",
     };
-    expect(await sessionPathForPane(config, rts)).toBe(
-      join(dir, "2026-11-17T10-00-00-000Z_01234567-89ab-cdef-0123-456789abcdef.jsonl"),
-    );
-    // An address still wins when it is live; a name nothing carries falls back to the default directory, which has no
-    // session log here.
+    expect(await sessionPathForPane(config, rts)).toBe(roomLog);
+    // A pane whose agent process holds no session, and a name nothing carries, both get no path rather than a guess.
     expect(await sessionPathForPane({ ...config, leadPane: "hc:t1t", defaultCwd: "/tmp/lead" }, rts)).toBeUndefined();
-    expect(await sessionPathForPane({ ...config, leadPane: "nobody" }, rts)).toBe(
-      join(dir, "2026-11-17T10-00-00-000Z_01234567-89ab-cdef-0123-456789abcdef.jsonl"),
-    );
+    expect(await sessionPathForPane({ ...config, leadPane: "nobody" }, rts)).toBeUndefined();
   }));
 
 test("a room message quoting code still reaches the lane, with look-alikes for the backtick and $(", () =>
