@@ -178,7 +178,7 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
     stateDir,
     config.discordSelfId ? config : { ...config, discordSelfId: me },
     // The room is answered in the pane the config names (`leadPane`), and its answer is read from that pane's own
-    // session log: the pane's working directory is what the log is filed under.
+    // session log: the one omo published for the pane's agent process, not the newest file in its cwd.
     () => sessionPathForPane(config),
   );
   const missed = missedTalk((talk) => void replies.remember(talk));
@@ -200,10 +200,7 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
       }
       // 지브가 다른 봇을 지정한 글에는 끼어들지 않는다(장부 2026-11-29): 로그에만 남는다.
       if (addressedElsewhere(i)) return;
-      void sessionPathForPane(config).then((sessionPath) => {
-        if (sessionPath)
-          void replies.enqueue({ channel: i.channel, messageId: i.messageId, sessionPath, author: i.author });
-      });
+      void replies.enqueueResolved(i);
     },
     (line) => console.error(`[${new Date().toISOString().replace(/\.\d+Z$/, "Z")}] discord gateway: ${line}`),
     mediaStore(stateDir),

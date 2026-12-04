@@ -18,7 +18,7 @@ import { botAnswerer } from "./discord-bot-replies.ts";
 import type { Discord } from "./discord.ts";
 import type { Inbound } from "./discord-gateway.ts";
 import { lastAnswer, postAnswer, sessionSize } from "./discord-reply.ts";
-import { resolveLeadRef, sessionPathFor } from "./discord-pane.ts";
+import { resolveLeadRef, sessionPathForPane } from "./discord-pane.ts";
 import { note, type Pending, pendingPath, readPending, writePending } from "./discord-answers-state.ts";
 import { type Batch, batches } from "./discord-answers-batch.ts";
 import { handOff, handOffMissed } from "./discord-handoff.ts";
@@ -37,12 +37,14 @@ export const startDiscordReplies = (
   discord: Discord,
   stateDir: string,
   config: DoriConfig,
-  sessionPath: () => Promise<string | undefined> = () => sessionPathFor(config.sessionsDir, config.defaultCwd),
+  sessionPath: () => Promise<string | undefined> = () => sessionPathForPane(config, rts),
   rts: ChosenRuntimes = runtimesOf({ run, clock, config }),
   pollMs = POLL_MS,
 ): ReplyLoop & {
   readonly enqueue: (item: Omit<Pending, "offset">) => Promise<boolean>;
   readonly enqueueBot: (inbound: Inbound) => Promise<boolean>;
+  /** A person's message, with the pane's own session log looked up here so a miss is logged, not dropped without a word. */
+  readonly enqueueResolved: (inbound: Inbound) => Promise<boolean>;
   /** The talk the room had while the gateway was down: shown to the lane once, never answered (no pending entry). */
   readonly remember: (missed: readonly Inbound[]) => Promise<boolean>;
 } => {
@@ -198,6 +200,18 @@ export const startDiscordReplies = (
       stopped = true;
     },
     enqueue,
+    enqueueResolved: async (inbound) => {
+      const sessionLog = await sessionPath().catch(() => undefined);
+      if (sessionLog)
+        return await enqueue({
+          channel: inbound.channel,
+          messageId: inbound.messageId,
+          sessionPath: sessionLog,
+          author: inbound.author,
+        });
+      note(stateDir, `no session log for the room's pane; ${inbound.messageId} not handed over`);
+      return false;
+    },
     enqueueBot: answerBot,
     remember: async (missed) => {
       const ref = await target();
