@@ -1,8 +1,9 @@
 // 도리 손 (page side): turns the page into a short numbered list the model can read, and presses or types by number.
 // It never types into a password field: logins use Safari's own saved passwords (지브 결정 2026-12-03).
 (() => {
-  if (window.__doriHand) return;
-  window.__doriHand = true;
+  // A page keeps the listener of an older copy of 도리 손 after a rebuild, and that one no longer answers: the newest
+  // copy's listener replaces it instead of the page script returning early (2026-12-04).
+  const previous = window.__doriHand;
   const PICK =
     "a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[onclick],summary,label";
   const CAPTCHA = /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|captcha/i;
@@ -41,7 +42,7 @@
       login: [...document.querySelectorAll("input[type=password]")].some(shown),
       captcha:
         frames.some((s) => CAPTCHA.test(s)) ||
-        /just a moment|로봇이 아닙니다|i'm not a robot|보안문자|자동입력 방지/i.test(
+        /just a moment|로봇이 아닙니다|i'm not a robot|보안문자|자동입력 방지|보안을 위해 추가 확인|정답을 입력/i.test(
           `${document.title} ${body.slice(0, 3000)}`,
         ),
       items,
@@ -102,5 +103,11 @@
     }
     throw new Error(`unknown op ${m.op}`);
   };
-  browser.runtime.onMessage.addListener((m) => handle(m).catch((e) => ({ pageError: String((e && e.message) || e) })));
+  const listen = (m) => handle(m).catch((e) => ({ pageError: String((e && e.message) || e) }));
+  if (previous)
+    try {
+      browser.runtime.onMessage.removeListener(previous);
+    } catch {}
+  window.__doriHand = listen;
+  browser.runtime.onMessage.addListener(listen);
 })();
