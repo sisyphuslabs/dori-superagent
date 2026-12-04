@@ -18,7 +18,7 @@ import { discordChannel } from "./discord-channel.ts";
 import type { Discord } from "./discord.ts";
 import type { Inbound } from "./discord-gateway.ts";
 import { handOff } from "./handoff.ts";
-import { resolveLeadRef, sessionPathForPane } from "./pane.ts";
+import { resolveLeadRef, sessionPathForPaneWhenReady } from "./pane.ts";
 import { type ReplyLoop, startReplyLoop } from "./reply-loop.ts";
 import { note, type Pending } from "./room-state.ts";
 
@@ -53,7 +53,7 @@ export const startDiscordReplies = (
   discord: Discord,
   stateDir: string,
   config: DoriConfig,
-  sessionPath: () => Promise<string | undefined> = () => sessionPathForPane(config, rts),
+  sessionPath: () => Promise<string | undefined> = () => sessionPathForPaneWhenReady(config),
   rts: ChosenRuntimes = runtimesOf({ run, clock, config }),
   pollMs = POLL_MS,
 ): Omit<ReplyLoop, "enqueue"> & {
@@ -117,7 +117,7 @@ export const startDiscordReplies = (
         item.sessionPath,
       ),
     enqueueResolved: async (inbound) => {
-      const sessionLog = await sessionPath().catch(() => undefined);
+      const sessionLog = await sessionPathForPaneWhenReady(config);
       if (sessionLog) return await loop.enqueue(roomOf(inbound), sessionLog);
       note(stateDir, `no session log for the room's pane; ${inbound.messageId} not handed over`, "discord");
       return false;
