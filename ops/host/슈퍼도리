@@ -39,7 +39,7 @@ say() { printf '%s\n' "$*"; }
 # 앱이 꺼져 있으면 연다. 앱은 core 를 직접 띄우므로 그 뒤에는 hc 가 바로 응답한다.
 if ! "$APP" status >/dev/null 2>&1; then
   say "Herdr 앱을 열게."
-  open -a Herdr
+  open -g -a Herdr
   i=0
   while [ "$i" -lt 100 ]; do
     "$APP" status >/dev/null 2>&1 && break
