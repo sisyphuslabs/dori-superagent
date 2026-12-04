@@ -233,8 +233,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       ? await doWeb(act, { browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped, login: d.login })
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
-    if (r.app) app = r.app;
-    onWeb = web && tab !== undefined && !r.app;
+    onWeb = web && tab !== undefined;
     if (act.do !== "look") acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
     if (r.end) return finish(false, r.end.text, r.end.held);

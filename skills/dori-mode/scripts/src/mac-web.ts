@@ -47,8 +47,8 @@ export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"click","ref":"e12"           press a link or button of the page by its ref',
   '"do":"web","op":"type","ref":"e3","text":"..."  type into a field of the page; add "submit":true only for a search box',
   '"do":"web","op":"scroll"   /   "do":"web","op":"back"',
-  '"do":"web","op":"login"   a login form on the page: Safari comes to the front for a moment and opens the owner\'s',
-  "   Apple Passwords list; then press his account in Safari by name (a Mac password sheet is his). Never type a password.",
+  '"do":"web","op":"login"   a login form on the page: Safari opens the owner\'s Apple Passwords list for him to press his',
+  "   account; the task ends there and he is told. Never type a password.",
 ];
 
 /** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
@@ -131,11 +131,8 @@ export type WebCtx = {
   /** A login with the owner's Apple Passwords on that tab (mac-login.ts). */
   readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string }>) | undefined;
 };
-/**
- * What a web action came to, like an app action's (mac-acts.ts), plus the tab a web open made, and the app the next
- * turns work in when the step left one in front (a login's Apple Passwords list in Safari).
- */
-export type WebResult = ActResult & { readonly tab?: number; readonly app?: string };
+/** What a web action came to, like an app action's (mac-acts.ts), plus the tab a web open made. */
+export type WebResult = ActResult & { readonly tab?: number };
 
 export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (ctx.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
@@ -154,8 +151,9 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
   if (act.op === "login") {
     if (!c.page?.login) return { ok: false, result: "이 페이지엔 로그인 칸이 없어요" };
     if (!c.login) return { ok: false, result: "로그인 도구가 연결돼 있지 않아요" };
+    // The list is up in Safari for the owner to press; the task stops here and says so (mac-login.ts).
     const r = await c.login(tabId);
-    return r.ok ? { ...r, app: WEB_APP } : r;
+    return r.ok ? { ok: false, result: "", end: { text: r.result, held: false } } : r;
   }
   if (act.op === "go" || act.op === "scroll" || act.op === "back") {
     const r = await c.browser({ op: act.op, args: { tabId, ...(act.url ? { url: act.url } : {}) } });

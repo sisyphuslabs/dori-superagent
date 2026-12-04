@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import type { BrowserCmd } from "../src/browser-bridge.ts";
 import { parseAct } from "../src/mac-brain.ts";
 import type { Engine, Reply } from "../src/mac-engine.ts";
-import { loginFront, PASSWORDS_MENU } from "../src/mac-login.ts";
+import { accountsIn, loginFront, PASSWORDS_MENU } from "../src/mac-login.ts";
 import { doWeb, type WebPage } from "../src/mac-web.ts";
 
 const loginPage: WebPage = {
@@ -68,7 +68,7 @@ test("a login waits while the owner is using the Mac, then opens Apple Passwords
   const s = setup([5_000, 120_000]);
   const r = await loginFront(s.engine, 7, s.deps);
   expect(r.ok).toBe(true);
-  expect(r.front).toBe("com.aside.app");
+  expect(r.front).toBeUndefined();
   expect(s.waits[0]).toBe(10);
   expect(s.sent).toEqual(["activate", "focus", "focusLogin"]);
   expect(s.calls.find((c) => c.method === "ax.perform")?.params).toEqual({ ref: "e15", action: "AXPress" });
@@ -90,15 +90,32 @@ test("an owner who keeps using the Mac is never interrupted: the login is put of
   expect(s.calls.some((c) => c.method === "menus.select")).toBe(false);
 });
 
-test("the head's login is only for a page with a login form, and hands the next turns to Safari's list", async () => {
+test("the head's login is only for a page with a login form, and ends the task asking the owner to press", async () => {
   expect(parseAct('{"do":"web","op":"login"}')).toEqual({ do: "web", op: "login" });
   const base = { browser: async () => ({ ok: true }), hold: async () => undefined, stopped: () => false, tab: 7 };
-  const login = async () => ({ ok: true, result: "열었음" });
+  const login = async () => ({ ok: true, result: "목록을 열어 뒀어요" });
   const noForm = await doWeb({ do: "web", op: "login" }, { ...base, page: { ...loginPage, login: false }, login });
   expect(noForm.ok).toBe(false);
-  expect(await doWeb({ do: "web", op: "login" }, { ...base, page: loginPage, login })).toEqual({
-    ok: true,
-    result: "열었음",
-    app: "Safari",
-  });
+  expect(noForm.end).toBeUndefined();
+  const r = await doWeb({ do: "web", op: "login" }, { ...base, page: loginPage, login });
+  expect(r.end).toEqual({ text: "목록을 열어 뒀어요", held: false });
+});
+
+test("the accounts are read from Safari's AutoFill list; the empty row and 다른 암호… are not accounts", () => {
+  const list = [
+    "- scrollarea [ref=e129] app=Safari (focused)",
+    '  - table "2개의 결과 자동 완성" [ref=e130]',
+    "    - row [ref=e131]",
+    "      - cell [ref=e132] (focused)",
+    "        - image [ref=e133]",
+    '        - statictext [ref=e134]: "lsh5854"',
+    '        - statictext [ref=e135]: "nid.naver.com"',
+    "    - row [ref=e136]",
+    "      - cell [ref=e137] (focused)",
+    "    - row [ref=e138]",
+    "      - cell [ref=e139] (focused)",
+    '        - statictext [ref=e140]: "다른 암호…"',
+  ].join("\n");
+  expect(accountsIn(list)).toEqual([{ ref: "e132", name: "lsh5854", site: "nid.naver.com" }]);
+  expect(accountsIn('- table "설치된 항목" [ref=e1]\n  - cell [ref=e2]\n    - statictext [ref=e3]: "a"')).toEqual([]);
 });
