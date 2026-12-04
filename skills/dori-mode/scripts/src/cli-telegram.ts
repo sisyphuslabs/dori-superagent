@@ -1,13 +1,15 @@
 /**
- * `dori inbound telegram`: the owner-gated poll, and what happens to a message it keeps. The poll moves its offset as
- * soon as an update is read (a throw holds it back for a replay), so the hand-over runs on its own: a slow pane lookup
- * must not stall the poll, and one that fails is noted in the room's log instead of losing the message silently.
+ * `dori inbound telegram`: the owner-gated poll, and what happens to a message it keeps. Hand-overs run one at a time:
+ * `handOff` types into a single pane and the pending list is read-modify-written, so two at once can lose a message
+ * from that list or land in the pane's draft. Nothing is replayed — the offset moves past an update as soon as its
+ * `INBOUND` line is out — so a failed hand-over is noted in the room's log, never retried.
  *
  * The message goes to the room's pane through the shared reply loop, so its answer lands back in this chat — in the
  * topic it came from — and nowhere else.
  */
 import type { DoriConfig } from "./config.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
+import { forPane } from "./messenger/channel.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { startReplyLoop } from "./messenger/reply-loop.ts";
 import { note, pendingPath, readPending } from "./messenger/room-state.ts";
@@ -19,6 +21,9 @@ import { adaptTelegram } from "./messenger/unified.ts";
 import { routerOptionsFromEnv, routeTag } from "./router.ts";
 import type { Clock, Runner } from "./run.ts";
 import { runtimesOf } from "./run.ts";
+
+/** How long a one-shot pass waits for the answers it is owed before it returns without them. */
+const DRAIN_MS = 20 * 60 * 1000;
 
 export type TelegramInboundDeps = {
   readonly config: DoriConfig;
@@ -42,39 +47,47 @@ const intOf = (env: TelegramInboundDeps["env"], name: string, die: TelegramInbou
   }
 };
 
-/** One message, held while its hand-over runs: the room's pane log is looked up, then the message is offered to it. */
+/** A media-only message's body, so the lane is told what arrived instead of being pointed at a log that never had it. */
+const bodyOf = (i: TgInbound): string => i.text ?? (i.media === undefined ? "" : `[${i.media.kind} ${i.media.fileId}]`);
+
+/** One message handed over and remembered, so a one-shot pass can wait for exactly its own answers. */
 const handOver = async (
   deps: TelegramInboundDeps,
   replies: ReturnType<typeof startReplyLoop>,
   i: TgInbound,
   rts: ReturnType<typeof runtimesOf>,
-): Promise<void> => {
+): Promise<string | undefined> => {
   const sessionLog = await sessionPathForPaneWhenReady(deps.config, rts);
   if (!sessionLog) {
     note(deps.config.stateDir, `no session log for the room's pane; ${i.updateId} not handed over`, "telegram");
-    return;
+    return undefined;
   }
-  await replies.enqueue(
+  const messageId = String(i.messageId ?? i.updateId);
+  const taken = await replies.enqueue(
     {
       platform: "telegram",
       room: String(i.chat),
-      messageId: String(i.messageId ?? i.updateId),
+      messageId,
       ...(i.thread === undefined ? {} : { thread: String(i.thread) }),
       author: i.username ?? String(i.from),
-      text: i.text ?? "",
+      text: forPane(bodyOf(i)),
     },
     sessionLog,
   );
+  if (!taken) {
+    note(deps.config.stateDir, `the lane did not take ${messageId}; not handed over`, "telegram");
+    return undefined;
+  }
+  return messageId;
 };
 
-/** How long a one-shot pass waits for the answers it is owed before it returns without them. */
-const DRAIN_MS = 20 * 60 * 1000;
-
-/** Waits until the room has no message waiting for an answer, or the wait runs out. */
-const drain = async (stateDir: string, pollMs: number): Promise<void> => {
+/** Waits for the answers this pass is owed, by the message ids it enqueued, or until the wait runs out. */
+const drain = async (stateDir: string, pollMs: number, owed: ReadonlySet<string>): Promise<void> => {
   const started = Date.now();
+  const path = pendingPath(stateDir, "telegram");
   while (Date.now() - started < DRAIN_MS) {
-    if (readPending(pendingPath(stateDir, "telegram")).length === 0) return;
+    // Only this pass's messages: a stale pending file from a crashed run is not this run's to wait on.
+    if (!readPending(path).some((p) => owed.has(p.messageId))) return;
     await Bun.sleep(pollMs);
   }
 };
@@ -101,9 +114,11 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
     ...(deps.pollMs === undefined ? {} : { pollMs: deps.pollMs }),
   });
   console.log(`INBOUND_READY telegram owner=${ownerId} group=${groupChatId ?? "-"} topic=${topicId ?? "-"}`);
-  // The poll's offset moves past an update as soon as it is read (a throw holds it back for a replay), so each
-  // hand-over runs on its own; they are collected here so a pass that ends still waits for the messages it took.
-  const handOvers: Promise<void>[] = [];
+
+  // Hand-overs are chained, never parallel: one pane, one draft box, one pending file. A loop-mode daemon keeps only
+  // the tail of the chain (nothing waits on it), so its memory stays flat however long it runs.
+  let chain: Promise<void> = Promise.resolve();
+  const owed = new Set<string>();
   await telegramInboundLoop(
     tg,
     store,
@@ -117,17 +132,19 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
       console.log(formatTelegramInbound(i) + routeTag(adaptTelegram(i).message, routerOptionsFromEnv(env)));
       // An edit replaces a message already handed over: answering it again would post a second answer in the room.
       if (i.kind !== "message") return;
-      handOvers.push(
-        handOver(deps, replies, i, rts).catch((e) =>
-          note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram"),
-        ),
-      );
+      chain = chain.then(async () => {
+        const taken = await handOver(deps, replies, i, rts).catch((e) => {
+          note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram");
+          return undefined;
+        });
+        if (taken !== undefined) owed.add(taken);
+      });
     },
     (m) => console.log(`WARN ${m}`.slice(0, 300)),
   );
-  // One-shot (`minutes = 0`) still owes an answer to what it just handed over: the poll returns at once, so the
-  // hand-overs are awaited, then the reply loop is left running until nothing is pending.
-  await Promise.all(handOvers);
-  await drain(config.stateDir, deps.pollMs ?? 500);
+  // One-shot (`minutes = 0`) still owes an answer to what it just handed over: the poll returns at once, so the chain
+  // is awaited, then the reply loop is left running until this pass's messages are answered.
+  await chain;
+  await drain(config.stateDir, deps.pollMs ?? 500, owed);
   replies.stop();
 };
