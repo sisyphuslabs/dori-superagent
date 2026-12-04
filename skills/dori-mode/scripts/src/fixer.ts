@@ -91,6 +91,8 @@ export const selfBrief = (c: Candidate, p: BriefPlaces): string =>
   [
     `# ${p.key}: Dori's own fault, found overnight`,
     "",
+    "Placement: none",
+    "",
     `Source: ${c.source}, seen ${c.count} time(s) in the last day.`,
     "Evidence:",
     ...c.evidence.map((e) => `    ${e}`),
@@ -118,11 +120,14 @@ export const huntFixBrief = (huntBrief: string, issueRepo: string, p: BriefPlace
   [
     `# ${p.key}: fix a hunted issue, the pull request waits for the owner`,
     "",
+    "Placement: none",
+    "",
     "The hunter's brief follows. It is overridden in one point: DO NOT open the pull request. Push the branch to the",
     "fork and write the PR title and body to a file; the owner opens it by button in the morning.",
     "",
     huntBrief
       .replace(/^# /m, "## Hunter's brief: ")
+      .replace(/^Placement:.*\n\n?/m, "")
       .replace(/^5\. Open the PR.*$/m, "5. Push the branch to the fork. Do not open the PR: the owner does, by button.")
       .replace(/the PR is open with green checks/, "the branch is pushed and the result file is written"),
     "",

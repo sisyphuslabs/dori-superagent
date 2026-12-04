@@ -71,6 +71,8 @@ export const huntBrief = (p: Pick): string =>
   [
     `# ${huntKey(p)}: ${p.repo}#${p.issue.number}`,
     "",
+    "Placement: none",
+    "",
     `Issue: ${p.issue.url}`,
     `Title: ${p.issue.title}`,
     "",

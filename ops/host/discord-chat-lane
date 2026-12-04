@@ -31,6 +31,16 @@ fi
 "${HOME_DIR}/bin/fix-engine-ca" >/dev/null 2>&1 || true
 
 log() { echo "[discord-chat-lane $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+# 2026-12-04: a brief rule added that morning made `dori start` refuse the room lane, and this launcher kept failing
+# every five minutes with nobody told; the room went quiet for hours. A failed open is now said once in the owner's
+# room, and the recovery once more, so a dead room lane is never silent.
+FAILED="${HOME_DIR}/state/discord-chat-lane-failed"
+notify() { "${HOME}/.local/bin/dori-skill" notify --level now --source "디코도리 판" --text "$1" >/dev/null 2>&1 || true; }
+recovered() {
+  [ -f "$FAILED" ] || return 0
+  rm -f "$FAILED"
+  notify "디코도리 판이 다시 열렸어요. 디코방 답이 돌아왔어요."
+}
 
 # The room lane lives in the 슈퍼도리 space as the "디코도리" tab, so the person can see it. `dori start` opens a bare
 # terminal with no tab; this gives it one. Showing a space is how the app picks where a new tab goes, so the space the
@@ -92,7 +102,7 @@ for t in rows:
 raise SystemExit(1)
 ')"
 case $? in
-  0) attach_tab "$(live_addr)"; exit 0 ;;
+  0) addr="$(live_addr)"; [ -n "$addr" ] && attach_tab "$addr"; recovered; exit 0 ;;
   2) log "discord-chat ${shell_addr} is only a shell (agent gone); closing it"
      hc keep "$shell_addr" --off >/dev/null 2>&1 || true
      hc kill "$shell_addr" >/dev/null 2>&1 || true
@@ -118,7 +128,21 @@ lane.setdefault("log", []).append({"at": int(time.time() * 1000), "kind": "lost"
 json.dump(lane, open(path, "w"), ensure_ascii=False, indent=2)
 PY
 fi
-./bin/dori start discord-chat --brief "${HOME_DIR}/briefs/discord-chat.md" 2>&1 | tee -a "${HOME_DIR}/logs/discord-chat-lane.log"
-log "exit code=${PIPESTATUS[0]}"
+out="$(./bin/dori start discord-chat --brief "${HOME_DIR}/briefs/discord-chat.md" 2>&1)"
+code=$?
+printf '%s\n' "$out" | tee -a "${HOME_DIR}/logs/discord-chat-lane.log"
+log "exit code=${code}"
+
+if [ "$code" -ne 0 ]; then
+  if [ ! -f "$FAILED" ]; then
+    printf '%s\n' "$out" >"$FAILED"
+    notify "디코도리 판을 못 열었어요(5분마다 다시 해 봐요). 디코방 답이 멈춰 있어요.
+$(printf '%s' "$out" | tail -3)
+로그: ~/.dori-superagent/logs/discord-chat-lane.log"
+  fi
+  exit "$code"
+fi
 sleep 3
-attach_tab "$(live_addr)"
+addr="$(live_addr)"
+[ -n "$addr" ] && attach_tab "$addr"
+recovered

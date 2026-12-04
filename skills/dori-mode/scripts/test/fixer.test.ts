@@ -14,6 +14,7 @@ import {
   selfKey,
   sigOf,
 } from "../src/fixer.ts";
+import { placementProblem } from "../../../../src/placement.ts";
 
 test("one fault logged with other numbers, ids and links is one fault", () => {
   expect(sigOf("GET https://x.y/a?1 -> 415 at 12:03 id 9f8e7d6c5b")).toBe(
@@ -57,12 +58,17 @@ test("the self brief carries the evidence, the worktree, the result file, and fo
   expect(b).toContain("--base discord-lane-answer");
   expect(b).toContain("/s/fix-self-20261127.json");
   expect(b).toContain("Never merge");
+  expect(placementProblem(b)).toBeUndefined();
+  expect(b.match(/^Placement:/gm)).toHaveLength(1);
 });
 
 test("the hunt brief keeps the hunter's brief but never opens the upstream PR", () => {
   const b = huntFixBrief(
     [
       "# hunt-bun-1: oven-sh/bun#1",
+      "",
+      "Placement: none",
+      "",
       "Issue: https://github.com/oven-sh/bun/issues/1",
       "5. Open the PR from a fork branch, linking the issue.",
       "- the PR is open with green checks, or",
@@ -78,6 +84,7 @@ test("the hunt brief keeps the hunter's brief but never opens the upstream PR", 
   expect(b).toContain("## Hunter's brief: hunt-bun-1");
   expect(b).toContain("/s/fix-hunt-bun-1.pr.md");
   expect(b).not.toContain("Open the PR from a fork");
+  expect(placementProblem(b)).toBeUndefined();
   expect(b).toContain("5. Push the branch to the fork. Do not open the PR");
   expect(b).toContain("the branch is pushed and the result file is written");
 });

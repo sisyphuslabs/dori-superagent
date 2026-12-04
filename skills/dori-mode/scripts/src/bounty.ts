@@ -85,6 +85,8 @@ export const bountyBrief = (b: Bounty): string =>
   [
     `# ${bountyKey(b)}: ${b.issue.repository.nameWithOwner}#${b.issue.number}${b.amount ? ` ($${b.amount})` : ""}`,
     "",
+    "Placement: none",
+    "",
     `Issue: ${b.issue.url}`,
     `Title: ${b.issue.title}`,
     "",

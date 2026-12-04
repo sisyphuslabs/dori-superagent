@@ -10,6 +10,7 @@ import {
   keepRepo,
   rankBounties,
 } from "../src/bounty.ts";
+import { placementProblem } from "../../../../src/placement.ts";
 
 const NOW = Date.parse("2026-11-22T00:00:00Z");
 const issue = (repo: string, n: number, extra: Record<string, unknown> = {}) => ({
@@ -63,4 +64,5 @@ test("best pay first, at most two per repository, and a brief that waits for the
   ]);
   expect(bountyKey(ranked[0]!)).toBe("bounty-x-2");
   expect(bountyBrief(ranked[0]!)).toContain("only after the lead confirms the owner said yes");
+  expect(placementProblem(bountyBrief(ranked[0]!))).toBeUndefined();
 });

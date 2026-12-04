@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import { type GhIssue, huntBrief, huntKey, huntLine, pickIssues, scoreIssue } from "../src/hunt.ts";
 import { LANE_KEY } from "../src/registry.ts";
+import { placementProblem } from "../../../../src/placement.ts";
 
 const NOW = Date.parse("2026-11-22T00:00:00Z");
 
@@ -50,6 +51,7 @@ test("the lane key is a valid lane key and the brief carries the issue and the n
   expect(brief).toContain("Issue: https://github.com/o/r/issues/42");
   expect(brief).toContain("Never push to the upstream repository");
   expect(brief).toContain("does not reproduce");
+  expect(placementProblem(brief)).toBeUndefined();
 });
 
 test("an issue that only happens on another OS is never picked: lanes run on a Mac", () => {
