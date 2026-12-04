@@ -20,10 +20,10 @@ import {
 import { findWindow, isPasswordApp, type MacTask, modelView, sheetPassword, type Win } from "./mac.ts";
 import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
-import type { RunOpts } from "./mac-run.ts";
+import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
-import { doWeb, tabPage, webView } from "./mac-web.ts";
-import type { Browser, TabSeen, WaitCaptcha, WebPage, WebResult } from "./mac-web.ts";
+import { doWeb, NO_PAGE, tabPage, webTurn, webView } from "./mac-web.ts";
+import type { Browser, TabSeen, WaitCaptcha, WebResult } from "./mac-web.ts";
 
 export type GoalDeps = RunOpts & {
   readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
@@ -57,13 +57,6 @@ export type GoalResult = {
   readonly after?: Uint8Array<ArrayBuffer>;
 };
 
-const photo = async (e: Engine, target: string): Promise<Uint8Array<ArrayBuffer> | undefined> => {
-  const r = (await e.call("capture", { target, caps: { maxWidth: 900, maxBytes: 2_000_000 } })).result as
-    | { data?: string | null }
-    | undefined;
-  return r?.data ? new Uint8Array(Buffer.from(r.data, "base64")) : undefined;
-};
-
 export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<GoalResult> => {
   let tier: Tier = wantsSonnet(goal) ? "sonnet" : "deepseek";
   const tiers: Tier[] = [tier];
@@ -86,6 +79,8 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
   /** The Safari tab this task opened, and whether the last action was on it (then its page is shown, not an app). */
   let tab: number | undefined;
   let onWeb = false;
+  /** Whether a page of the task's tab was ever read: an answer about a website needs one (see NO_PAGE). */
+  let pageRead = false;
   let before: Uint8Array<ArrayBuffer> | undefined;
   /** Whether this run has done anything but look yet: only then can a password sheet on screen be its own. */
   let acted = false;
@@ -192,10 +187,10 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
         notedStale.delete(id);
       }
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
-    const seen: TabSeen = onWeb && tab !== undefined && d.browser ? await tabPage(d.browser, tab, d.waitCaptcha) : {};
-    if ("stop" in seen) return finish(false, seen.stop);
-    if (seen.solved) history.push({ act: "캡챠", result: "지브가 풀었어요" });
-    const page: WebPage | undefined = "page" in seen ? seen.page : undefined;
+    const seen: TabSeen = onWeb ? await tabPage(d.browser, tab, d.waitCaptcha, history) : {};
+    if (seen.stop) return finish(false, seen.stop);
+    const { page } = seen;
+    pageRead ||= Boolean(page);
     const q = prompt(
       goal,
       [...new Set(wins.map((x) => x.app))],
@@ -218,6 +213,11 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     if (dec.plan) plan = dec.plan;
     const act = "app" in dec.act ? { ...dec.act, app: await named(dec.act.app) } : dec.act;
     const look = dec.reflect ? ` (돌아보기: ${dec.reflect})` : "";
+    if (act.do === "done" && !pageRead && history.some(webTurn)) {
+      history.push(NO_PAGE);
+      if (failed() === "out") return finish(false, "사이트를 열지 못해서 멈췄어요");
+      continue;
+    }
     if (act.do === "done") return finish(true, act.answer);
     if (act.do === "fail") {
       // DeepSeek giving up hands the task to Sonnet at once; Sonnet giving up ends it.

@@ -38,7 +38,7 @@ const snapshotOf = async (e: Engine, target: string): Promise<string> =>
   ((await e.call("ax.snapshot", { target, opts: { all: true, maxNodes: 3000 } })).result as { text?: string })?.text ??
   "";
 
-const photo = async (e: Engine, target: string): Promise<Uint8Array<ArrayBuffer> | undefined> => {
+export const photo = async (e: Engine, target: string): Promise<Uint8Array<ArrayBuffer> | undefined> => {
   const r = (await e.call("capture", { target, caps: { maxWidth: 900, maxBytes: 2_000_000 } })).result as
     | { data?: string | null }
     | undefined;

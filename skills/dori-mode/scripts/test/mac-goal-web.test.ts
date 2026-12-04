@@ -89,3 +89,19 @@ test("a captcha on the task's page waits for the owner; unsolved, the task stops
   expect(asked).toEqual(["https://news.example/"]);
   expect(clicks).toHaveLength(0);
 });
+
+test("a 'done' about a website whose page was never read is refused, not reported as an answer", async () => {
+  const d = deps([
+    PLAN,
+    '{"do":"web","op":"open","url":"https://news.example"}',
+    '{"do":"done","answer":"맨 위 글은 예전에 본 제목이에요"}',
+    '{"do":"done","answer":"맨 위 글은 예전에 본 제목이에요"}',
+  ]);
+  const r = await runGoal(engine(), "뉴스 맨 위 글", {
+    ...d,
+    browser: async () => ({ ok: false, error: "the hand did not answer in time" }),
+  });
+  expect(r.ok).toBe(false);
+  expect(r.text).not.toContain("예전에 본 제목");
+  expect(r.history.some((h) => h.act === "(끝이라고 함)")).toBe(true);
+});

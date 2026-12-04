@@ -95,6 +95,17 @@ export const webSection = (page: string): string =>
 export const webLine = (a: WebAct): string =>
   `사파리 탭: ${a.op}${a.url ? ` ${a.url}` : ""}${a.ref ? ` ${a.ref}` : ""}${a.text !== undefined ? ` "${a.text.slice(0, 40)}"` : ""}${a.submit ? " (검색)" : ""}`;
 
+/** A turn the head spent on the task's Safari tab (its line starts as webLine writes it). */
+export const webTurn = (t: { readonly act: string }): boolean => t.act.startsWith("사파리 탭:");
+/**
+ * A "done" for a website no page was ever read from is made up (2026-12-04: every open had failed, and the head
+ * answered with a headline it remembered). It is refused once more like a failed step.
+ */
+export const NO_PAGE = {
+  act: "(끝이라고 함)",
+  result: "이 일의 사이트 페이지를 아직 못 읽었어요. 읽기 전엔 끝이 아니에요",
+};
+
 export const readPage = async (b: Browser, tabId: number): Promise<WebPage | undefined> => {
   const r = await b({ op: "snapshot", args: { tabId } });
   const d = r.data as Partial<WebPage> | undefined;
@@ -174,14 +185,21 @@ export type WaitCaptcha = (url: string, stillUp: () => Promise<boolean>) => Prom
  * The task's tab as the next question shows it. A captcha is never solved by 맥손: the owner solves it in that tab
  * and presses 풀었어 (지브 결정 2026-12-03); unsolved, the task stops.
  */
-export type TabSeen = { page?: WebPage; solved?: true } | { stop: string };
-export const tabPage = async (b: Browser, tab: number, wait: WaitCaptcha | undefined): Promise<TabSeen> => {
+export type TabSeen = { readonly page?: WebPage; readonly stop?: string };
+export const tabPage = async (
+  b: Browser | undefined,
+  tab: number | undefined,
+  wait: WaitCaptcha | undefined,
+  history: { act: string; result: string }[],
+): Promise<TabSeen> => {
+  if (!b || tab === undefined) return {};
   const page = await readPage(b, tab);
   if (!page?.captcha) return page ? { page } : {};
   const gone = wait && (await wait(page.url, async () => Boolean((await readPage(b, tab))?.captcha)));
   if (!gone) return { stop: `캡챠가 떠서 멈췄어요 (${page.url})` };
+  history.push({ act: "캡챠", result: "지브가 풀었어요" });
   const after = await readPage(b, tab);
-  return after ? { page: after, solved: true } : { solved: true };
+  return after ? { page: after } : {};
 };
 
 /** After 진행: the held press, found again by its label on the same page (refs change with every reading). */

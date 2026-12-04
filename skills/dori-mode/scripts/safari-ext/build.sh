@@ -27,7 +27,11 @@ xcodebuild -project DoriHand.xcodeproj -scheme DoriHand -configuration Release -
 built="$here/build/Build/Products/Release/DoriHand.app"
 mkdir -p "$HOME/Applications/DoriHand.app"
 rsync -a --delete "$built/" "$HOME/Applications/DoriHand.app/"
+# Xcode registers the build copy too, and Safari may load 도리 손 from it: once that copy is deleted Safari cannot load
+# the extension at all ("WKWebExtensionErrorDomain Code=2", 2026-12-04). The copy is unregistered before it goes.
+ls=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$ls" -u "$built"
 rm -rf "$built"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$HOME/Applications/DoriHand.app"
+"$ls" -f "$HOME/Applications/DoriHand.app"
 open -g "$HOME/Applications/DoriHand.app"
 echo "DORI_HAND_INSTALLED $(plutil -extract version raw "$here/ext/manifest.json" 2>/dev/null || grep -o '"version": "[^"]*"' "$here/ext/manifest.json")"
