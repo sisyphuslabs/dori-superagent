@@ -35,3 +35,19 @@ test("a wrong token cannot send a command, and a page cannot take one", async ()
   );
   expect((await b.fetch(req("/poll", { headers: { origin: "https://evil.example" } }))).status).toBe(403);
 });
+
+test("when two copies of the extension are loaded, only the newest one takes commands; the older is told to stop", async () => {
+  const b = makeBridge("TOKEN", "HAND");
+  const copy = (started: number) => ({ ...EXT, "x-dori-hand-started": String(started) });
+  const cmd = b.fetch(
+    req("/cmd", { method: "POST", headers: { "x-dori-token": "TOKEN" }, body: JSON.stringify({ op: "tabs" }) }),
+  );
+  const newer = (await (await b.fetch(req("/poll", { headers: copy(200) }))).json()) as { id: string; op: string };
+  expect(newer.op).toBe("tabs");
+  expect((await b.fetch(req("/poll", { headers: copy(100) }))).status).toBe(410);
+  const stale = JSON.stringify({ id: newer.id, ok: false, error: "Tab not found" });
+  expect((await b.fetch(req("/result", { method: "POST", headers: copy(100), body: stale }))).status).toBe(410);
+  const body = JSON.stringify({ id: newer.id, ok: true, data: [] });
+  await b.fetch(req("/result", { method: "POST", headers: copy(200), body }));
+  expect(await (await cmd).json()).toEqual({ ok: true, data: [] });
+});

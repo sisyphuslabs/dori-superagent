@@ -9,6 +9,7 @@
  * The model sees the app as text (controls by name, the menu bar), so a model without vision can decide.
  * DeepSeek first; Sonnet after two failures, or from the start when the owner asks for it.
  */
+import { parseWebAct, WEB_HELP, type WebAct, webLine, webSection, webUrl } from "./mac-web.ts";
 
 export type Act =
   | { readonly do: "open"; readonly app: string; readonly url?: string }
@@ -17,6 +18,7 @@ export type Act =
   | { readonly do: "type"; readonly app: string; readonly field: string; readonly text: string }
   | { readonly do: "menu"; readonly app: string; readonly path: readonly string[] }
   | { readonly do: "key"; readonly app: string; readonly keys: readonly string[] }
+  | WebAct
   | { readonly do: "done"; readonly answer: string }
   | { readonly do: "fail"; readonly reason: string };
 
@@ -35,7 +37,7 @@ export const SONNET_FAILS = 3;
 export const MAX_TURNS = 25;
 const SNAPSHOT_MAX = 16_000;
 const MENUS_MAX = 4_000;
-const ACTIONS = "open, look, press, type, menu, key, done, fail";
+const ACTIONS = "open, look, press, type, menu, key, web, done, fail";
 
 /**
  * What an app needs that its controls do not say. Discord (Chromium) answers the engine's "what is at this point" with
@@ -77,13 +79,22 @@ export const planPrompt = (goal: string, apps: readonly string[]): string =>
     `Goal (Korean): ${goal}`,
     `Open apps: ${apps.join(", ") || "(none)"}. Any installed Mac app can be opened by name.`,
     "",
-    "1. Can this be done with Mac apps, the menu bar, the keyboard and the mouse, without tricks? If it needs",
+    "1. Can this be done with Mac apps, the menu bar, keys, the mouse or websites in the owner's Safari? If it needs",
     "   something the Mac does not have, or makes no sense, it is not feasible. Saying no is better than faking it.",
     "2. If feasible: 2-6 milestones, each a STATE the screen should be in (not a click). Korean.",
     "Answer with ONE JSON object and nothing else:",
     '{"feasible":true,"milestones":["계산기가 열려 있다","계산기 화면에 42가 보인다"]}',
     '{"feasible":false,"reason":"<Korean: why not>"}',
   ].join("\n");
+
+const appSection = (app: string | undefined, snapshot: string, learned: readonly string[]): string =>
+  app
+    ? [
+        ...tipsFor(app),
+        ...learned.map((t) => `Learned before in this app: ${t}`),
+        `Controls of "${app}" (role "name" [ref] : value):\n${snapshot.slice(0, SNAPSHOT_MAX)}`,
+      ].join("\n")
+    : "No app looked at yet.";
 
 export const prompt = (
   goal: string,
@@ -97,6 +108,8 @@ export const prompt = (
   windowTitles: readonly string[] = [],
   /** What earlier tasks in this app learned the hard way (mac-learn.ts). */
   learned: readonly string[] = [],
+  /** The page of this task's Safari tab (mac-web.ts), shown instead of an app after a web action. */
+  page?: string,
 ): string =>
   [
     "You operate a Mac for the owner, in the background, one action at a time.",
@@ -107,14 +120,8 @@ export const prompt = (
     ...(app && windowTitles.length > 1
       ? [`Windows of "${app}": ${windowTitles.map((t, i) => `"${t}"${i === 0 ? " (shown below)" : ""}`).join(", ")}`]
       : []),
-    app
-      ? [
-          ...tipsFor(app),
-          ...learned.map((t) => `Learned before in this app: ${t}`),
-          `Controls of "${app}" (role "name" [ref] : value):\n${snapshot.slice(0, SNAPSHOT_MAX)}`,
-        ].join("\n")
-      : "No app looked at yet.",
-    ...(app && menus
+    page !== undefined ? webSection(page) : appSection(app, snapshot, learned),
+    ...(page === undefined && app && menus
       ? [`Menu bar of "${app}" (menu > item (shortcut), [x] = disabled):\n${menus.slice(0, MENUS_MAX)}`]
       : []),
     "",
@@ -135,6 +142,7 @@ export const prompt = (
     '"do":"type","app":"<app>","field":"<exact field name, or its ref like e449>","text":"<text>"',
     '"do":"menu","app":"<app>","path":["파일","신규"]   choose a menu bar item by its labels above',
     '"do":"key","app":"<app>","keys":["cmd","n"]        press a key chord in that app',
+    ...WEB_HELP,
     '"do":"done","answer":"<one Korean sentence: what was done, and the result the owner asked for>"',
     '"do":"fail","reason":"<Korean: why it cannot be done>"',
     'Add "plan":[...] only when the plan above turned out wrong. Say done only when the screen shows the last milestone.',
@@ -143,15 +151,6 @@ export const prompt = (
     "Never answer a permission or password prompt (허용, Allow, 암호): stop with fail and say what it asks; the owner decides.",
     "Never type into a field that already shows text (it is the owner's own writing) unless the goal says to change it.",
   ].join("\n");
-
-/** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
- * System Settings page (x-apple.systempreferences:…), which only shows a page and presses nothing. */
-const webUrl = (v: unknown): string | undefined => {
-  if (typeof v !== "string" || !v.trim() || /\s/.test(v.trim())) return undefined;
-  if (/^x-apple\.systempreferences:[\w.]+(\?[\w.&=-]+)?$/i.test(v.trim())) return v.trim();
-  const u = /^[a-z][a-z0-9+.-]*:/i.test(v.trim()) ? v.trim() : `https://${v.trim()}`;
-  return /^https?:\/\/[^/]+\.[^/]+/i.test(u) ? u : undefined;
-};
 
 const withUrl = (url: string | undefined): { url?: string } => (url ? { url } : {});
 
@@ -204,7 +203,9 @@ export const parseDecision = (answer: string): Decision | undefined => {
                   ? { do: d, answer: o["answer"].trim() }
                   : d === "fail" && str(o["reason"])
                     ? { do: d, reason: o["reason"].trim() }
-                    : undefined;
+                    : d === "web"
+                      ? parseWebAct(o)
+                      : undefined;
   if (!act) return undefined;
   const plan = strs(o["plan"]);
   return {
@@ -223,18 +224,20 @@ export const badAnswerNote = (answer: string): string => {
 };
 
 export const actLine = (a: Act): string =>
-  a.do === "press"
-    ? `${a.app}: "${a.step}" 누름`
-    : a.do === "type"
-      ? `${a.app}: "${a.field}"에 "${a.text.slice(0, 40)}" 입력`
-      : a.do === "menu"
-        ? `${a.app}: 메뉴 ${a.path.join(" > ")}`
-        : a.do === "key"
-          ? `${a.app}: 단축키 ${a.keys.join("+")}`
-          : a.do === "open"
-            ? `${a.app} 열기${a.url ? ` (${a.url})` : ""}`
-            : a.do === "look"
-              ? `${a.app}${a.window ? ` "${a.window}" 창` : ""} 보기`
-              : a.do === "done"
-                ? `끝: ${a.answer}`
-                : `포기: ${a.reason}`;
+  a.do === "web"
+    ? webLine(a)
+    : a.do === "press"
+      ? `${a.app}: "${a.step}" 누름`
+      : a.do === "type"
+        ? `${a.app}: "${a.field}"에 "${a.text.slice(0, 40)}" 입력`
+        : a.do === "menu"
+          ? `${a.app}: 메뉴 ${a.path.join(" > ")}`
+          : a.do === "key"
+            ? `${a.app}: 단축키 ${a.keys.join("+")}`
+            : a.do === "open"
+              ? `${a.app} 열기${a.url ? ` (${a.url})` : ""}`
+              : a.do === "look"
+                ? `${a.app}${a.window ? ` "${a.window}" 창` : ""} 보기`
+                : a.do === "done"
+                  ? `끝: ${a.answer}`
+                  : `포기: ${a.reason}`;

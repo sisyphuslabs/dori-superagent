@@ -1,0 +1,91 @@
+import { expect, test } from "bun:test";
+
+import type { Engine, Reply } from "../src/mac-engine.ts";
+import { type GoalDeps, runGoal } from "../src/mac-goal.ts";
+
+// No app is touched in these: the engine shows one calculator window and answers nothing else.
+const engine = (): Engine => {
+  const call = async (method: string): Promise<Reply> =>
+    method === "windows"
+      ? { result: [{ id: "9", app: "계산기", title: "계산기", focused: false }] }
+      : method === "ax.snapshot"
+        ? { result: { text: '- button "6" [ref=e2]' } }
+        : { result: [] };
+  return { call, close: async () => undefined };
+};
+const PLAN = '{"feasible":true,"milestones":["첫 기사가 열려 있다"]}';
+const deps = (answers: string[]): GoalDeps => ({
+  stopped: () => false,
+  sleep: async () => undefined,
+  waitMs: 1,
+  maxWaits: 1,
+  photos: false,
+  openApp: async () => undefined,
+  hold: async () => undefined,
+  think: async () => {
+    const a = answers.shift();
+    return a ? { text: a } : { error: "no answer" };
+  },
+});
+
+const webPage = (captcha = false) => ({
+  url: "https://news.example/",
+  title: "뉴스",
+  login: false,
+  captcha,
+  items: [{ ref: "e4", kind: "a", label: "첫 기사", href: "https://news.example/1" }],
+  text: "오늘의 뉴스",
+});
+
+test("a website goal runs in its own Safari tab: the next question shows that page, and clicks go to that tab", async () => {
+  const sent: string[] = [];
+  const prompts: string[] = [];
+  const d = deps([
+    PLAN,
+    '{"do":"web","op":"open","url":"https://news.example"}',
+    '{"do":"web","op":"click","ref":"e4"}',
+    '{"do":"done","answer":"첫 기사를 열었어요"}',
+  ]);
+  const r = await runGoal(engine(), "뉴스 첫 기사 열어", {
+    ...d,
+    think: async (tier, p) => {
+      prompts.push(p);
+      return d.think(tier, p);
+    },
+    browser: async (c) => {
+      sent.push(`${c.op}:${JSON.stringify(c.args)}`);
+      return c.op === "open"
+        ? { ok: true, data: { tabId: 5 } }
+        : c.op === "snapshot"
+          ? { ok: true, data: webPage() }
+          : { ok: true };
+    },
+  });
+  expect(r.ok).toBe(true);
+  expect(sent[0]).toBe('open:{"url":"https://news.example","active":false}');
+  expect(sent).toContain('click:{"tabId":5,"ref":"e4"}');
+  expect(prompts[2]).toContain('- a "첫 기사" [e4]');
+  expect(prompts[2]).not.toContain('button "6"');
+  expect(r.recipe).toBeUndefined();
+});
+
+test("a captcha on the task's page waits for the owner; unsolved, the task stops untouched", async () => {
+  const d = deps([PLAN, '{"do":"web","op":"open","url":"https://news.example"}']);
+  const asked: string[] = [];
+  const clicks: string[] = [];
+  const r = await runGoal(engine(), "뉴스 열어", {
+    ...d,
+    browser: async (c) => {
+      if (c.op === "click") clicks.push("click");
+      return c.op === "open" ? { ok: true, data: { tabId: 5 } } : { ok: true, data: webPage(true) };
+    },
+    waitCaptcha: async (url) => {
+      asked.push(url);
+      return false;
+    },
+  });
+  expect(r.ok).toBe(false);
+  expect(r.text).toContain("캡챠");
+  expect(asked).toEqual(["https://news.example/"]);
+  expect(clicks).toHaveLength(0);
+});

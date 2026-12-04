@@ -46,6 +46,11 @@ export const makeBridge = (token: string, handToken: string, now = () => Date.no
   const waiting = new Map<string, Pending>();
   const pollers: ((p: Pending | undefined) => void)[] = [];
   let lastPoll = 0;
+  /**
+   * When the newest copy of the extension started: Safari can keep an older copy running after a rebuild, and two
+   * copies answering in turn see different tab ids ("Tab not found", 2026-12-04). An older copy is told 410 and stops.
+   */
+  let newest = 0;
   const handed = (p: Pending): void => {
     waiting.set(p.id, p);
     setTimeout(() => {
@@ -81,6 +86,9 @@ export const makeBridge = (token: string, handToken: string, now = () => Date.no
       );
     if (path === "/poll" || path === "/result") {
       if (!fromHand(req, handToken)) return json({ error: "extension only" }, 403);
+      const started = Number(req.headers.get("x-dori-hand-started") ?? 0);
+      if (started < newest) return json({ error: "a newer copy of 도리 손 is running" }, 410);
+      newest = started;
       lastPoll = now();
       if (path === "/result") {
         const r = (await req.json()) as BrowserResult & { id?: string };
@@ -134,6 +142,7 @@ export const makeBridge = (token: string, handToken: string, now = () => Date.no
       return json(r);
     }
     if (path === "/log" && fromHand(req, handToken)) {
+      if (Number(req.headers.get("x-dori-hand-started") ?? 0) < newest) return json({ ok: true });
       console.log(`BROWSER_HAND_ERROR ${new URL(req.url).searchParams.get("e") ?? ""}`);
       return json({ ok: true });
     }

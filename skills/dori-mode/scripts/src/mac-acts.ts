@@ -72,7 +72,11 @@ export type ActResult = {
   readonly end?: { text: string; held: boolean };
 };
 
-export const doAct = async (e: Engine, act: Exclude<Act, { do: "done" | "fail" }>, c: ActCtx): Promise<ActResult> => {
+export const doAct = async (
+  e: Engine,
+  act: Exclude<Act, { do: "done" | "fail" | "web" }>,
+  c: ActCtx,
+): Promise<ActResult> => {
   if (act.do === "open") {
     await c.openApp(act.app, act.url);
     // An app started cold can take seconds to show its first window (TextEdit's open panel does).

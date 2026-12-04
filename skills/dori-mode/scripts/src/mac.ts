@@ -12,6 +12,8 @@ export type MacTask = {
   readonly window?: string;
   /** For a send chord (Return): the text it sends, shown on the approval. */
   readonly sends?: string;
+  /** A press on a web page in the task's Safari tab (mac-web.ts), replayed by its label after 진행. */
+  readonly web?: { readonly tabId: number; readonly url: string; readonly label: string; readonly kind: string };
 };
 
 /** Words on a control whose press cannot be taken back. "지우기" (clear) is not one: it only clears a field. */
@@ -168,10 +170,11 @@ export const stopWord = (text: string): "stop" | "resume" | undefined => {
   return t === "멈춰" ? "stop" : t === "재개" ? "resume" : undefined;
 };
 
-export type MacPress = { readonly action: "go" | "drop"; readonly id: string };
+/** 진행 / 버리기 on a held task, and 풀었어 when the owner solved a captcha on 맥손's page. */
+export type MacPress = { readonly action: "go" | "drop" | "solved"; readonly id: string };
 export const macCallback = (action: MacPress["action"], id: string): string => `mac:${action}:${id}`;
 export const parseMacPress = (data: string | undefined): MacPress | undefined => {
-  const m = /^mac:(go|drop):([A-Za-z0-9-]+)$/.exec(data ?? "");
+  const m = /^mac:(go|drop|solved):([A-Za-z0-9-]+)$/.exec(data ?? "");
   return m?.[1] && m[2] ? { action: m[1] as MacPress["action"], id: m[2] } : undefined;
 };
 
@@ -179,6 +182,7 @@ export const approvalText = (id: string, t: MacTask, danger: readonly string[]):
   [
     `맥 조작 승인 필요 (${id})`,
     `앱: ${t.app}`,
+    ...(t.web ? [`페이지: ${t.web.url}`] : []),
     `누를 순서: ${t.steps.join(" → ")}`,
     `되돌릴 수 없는 버튼: ${danger.join(", ")}`,
     ...(t.sends !== undefined ? [`보낼 글: "${t.sends}"`] : []),

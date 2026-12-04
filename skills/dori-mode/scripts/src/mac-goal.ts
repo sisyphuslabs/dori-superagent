@@ -22,6 +22,8 @@ import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import type { RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
+import { doWeb, tabPage, webView } from "./mac-web.ts";
+import type { Browser, TabSeen, WaitCaptcha, WebPage, WebResult } from "./mac-web.ts";
 
 export type GoalDeps = RunOpts & {
   readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
@@ -37,6 +39,9 @@ export type GoalDeps = RunOpts & {
   /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
   readonly tips?: (app: string) => readonly string[];
   readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
+  /** 도리 손, the owner's Safari, and the wait on a captcha there (mac-web.ts); without it a web action fails. */
+  readonly browser?: Browser;
+  readonly waitCaptcha?: WaitCaptcha;
 };
 
 export type GoalResult = {
@@ -78,6 +83,9 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     return names.get(a) ?? a;
   };
   let plan: readonly string[] = [];
+  /** The Safari tab this task opened, and whether the last action was on it (then its page is shown, not an app). */
+  let tab: number | undefined;
+  let onWeb = false;
   let before: Uint8Array<ArrayBuffer> | undefined;
   /** Whether this run has done anything but look yet: only then can a password sheet on screen be its own. */
   let acted = false;
@@ -184,6 +192,10 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
         notedStale.delete(id);
       }
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
+    const seen: TabSeen = onWeb && tab !== undefined && d.browser ? await tabPage(d.browser, tab, d.waitCaptcha) : {};
+    if ("stop" in seen) return finish(false, seen.stop);
+    if (seen.solved) history.push({ act: "캡챠", result: "지브가 풀었어요" });
+    const page: WebPage | undefined = "page" in seen ? seen.page : undefined;
     const q = prompt(
       goal,
       [...new Set(wins.map((x) => x.app))],
@@ -194,6 +206,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       history,
       w ? [w.title, ...titles.filter((t) => t !== w.title)] : [],
       w ? (d.tips?.(w.app) ?? []) : [],
+      onWeb ? (page ? webView(page) : "(페이지를 아직 못 읽었어요)") : undefined,
     );
     const thought = await d.think(tier, q);
     const dec = "text" in thought ? parseDecision(thought.text) : undefined;
@@ -214,17 +227,23 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       failed();
       continue;
     }
-    if (act.do === "look" || act.do === "open" || act.app !== app) title = act.do === "look" ? act.window : undefined;
-    app = act.app;
-    const r = await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
+    const web = act.do === "web";
+    if (!web && (act.do === "look" || act.do === "open" || act.app !== app))
+      title = act.do === "look" ? act.window : undefined;
+    if (!web) app = act.app;
+    const r: WebResult = web
+      ? await doWeb(act, { browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped })
+      : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
+    if (web && r.tab !== undefined) tab = r.tab;
+    onWeb = web && tab !== undefined;
     if (act.do !== "look") acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
     if (r.end) return finish(false, r.end.text, r.end.held);
     history.push({ act: actLine(act) + look, result: r.result });
     // Only what worked is learned: a failed step in the recipe would fail every replay.
-    if (r.ok && r.step) steps.push({ app: act.app, step: r.step });
-    if (r.ok && (act.do === "type" || (act.do === "press" && !r.step))) replayable = false;
-    if (!r.ok) missed = act.app;
+    if (r.ok && r.step && !web) steps.push({ app: act.app, step: r.step });
+    if (web || (r.ok && (act.do === "type" || (act.do === "press" && !r.step)))) replayable = false;
+    if (!r.ok) missed = web ? "Safari" : act.app;
     if (!r.ok && failed() === "out") return finish(false, `더 못 하겠어요: ${r.result}`);
   }
   return finish(false, `${MAX_TURNS}번 해도 끝나지 않아서 멈췄어요`);
