@@ -24,6 +24,8 @@ export const DEFAULT_NOISE = [
   "ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|network is unreachable",
   "^(?!.*(?:127\\.0\\.0\\.1|localhost|\\[::1\\])).*(?:ECONNREFUSED|EHOSTUNREACH)",
   "^SNS_OK|^SNS_HEAL_NOTHING|^SNS_HEAL_TRANSIENT|^SHORTS_(?:JOB|OK|SENT|UPLOADED)|^ER_READY|^HUNT ",
+  // A button cleanup Telegram refused after the owner was already answered: decoration, not a fault of its own.
+  "^MARKUP_ERROR ",
 ];
 
 /** Lines that are a fault even in a stdout log. */

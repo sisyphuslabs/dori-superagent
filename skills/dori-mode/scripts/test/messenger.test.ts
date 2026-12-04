@@ -154,9 +154,17 @@ test("a Telegram keyboard edit that fails for another reason still throws", asyn
     ok({ ok: false, error_code: 400, description: "Bad Request: message to edit not found" }, 400),
   );
   const tg = new Telegram(http, sleeps().clock, "b");
-  const err = await tg.clearMarkup({ chatId: 7 }, 42).catch((e: unknown) => e);
+  const err = await tg.editMarkup({ chatId: 7 }, 42, { inline_keyboard: [] }).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(MessengerError);
   expect((err as MessengerError).status).toBe(400);
+});
+
+test("clearing buttons is cosmetic: a message the owner deleted is logged, never thrown at the caller", async () => {
+  const { http } = fakeHttp(() =>
+    ok({ ok: false, error_code: 400, description: "Bad Request: message to edit not found" }, 400),
+  );
+  const tg = new Telegram(http, sleeps().clock, "b");
+  await expect(tg.clearMarkup({ chatId: 7 }, 42)).resolves.toBeUndefined();
 });
 
 test("a rich Telegram table escapes HTML and lines columns up inside one pre block", () => {

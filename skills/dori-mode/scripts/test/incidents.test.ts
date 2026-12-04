@@ -35,6 +35,12 @@ test("a connect failure to an unreachable host is a network blip, not a fault of
   expect(scanText(empty, "doritalk-mac.log", log, "t1").seen).toEqual({});
 });
 
+test("a keyboard the bot could not redo after answering is a decoration miss, not a fault to report", () => {
+  const line = "MARKUP_ERROR 66 Error: telegram editMessageReplyMarkup: Bad Request: message to edit not found";
+  const s = scanText(empty, "dorichat.log", [line, line, line].join("\n"), "t1");
+  expect(dueIncidents(s, 3)).toEqual([]);
+});
+
 test("a local service of Dori's that refuses to connect is still its own fault", () => {
   for (const line of [
     "Error: connect ECONNREFUSED 127.0.0.1:8787",

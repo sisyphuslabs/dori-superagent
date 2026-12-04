@@ -74,7 +74,8 @@ const act = async (config: DoriConfig, p: Press): Promise<boolean> => {
   return true;
 };
 
-const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: Update): Promise<void> => {
+/** One 도리방 update: a button press, or text the owner typed. Exported so a test can drive it with a fake Telegram. */
+export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: Update): Promise<void> => {
   const cq = u.callback_query;
   if (cq) {
     if (cq.from.id !== cfg.ownerId)
@@ -97,9 +98,12 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
         text: fp.action === "go" ? "처리 중이에요" : "정리할게요",
       });
       const r = await decideFix(config, fp.key, fp.action === "go");
-      if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       console.log(`DORICHAT_FIX ${fp.action} ${fp.key} done=${r.done}`);
-      return void (await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line));
+      // The owner's answer goes first: clearing the buttons is cosmetic, and a message Telegram refuses to edit
+      // (older than 48 hours, or deleted) must not cost them the line they are waiting for.
+      await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line);
+      if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
+      return;
     }
     const mp = parseMacPress(cq.data);
     if (mp?.action === "solved") {
@@ -135,11 +139,12 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
     if (!ok || !cq.message) return;
     // The decided item's row goes away, so the same yes cannot be given twice. A press whose row is already gone
     // (a second tap on the same message) leaves the keyboard as it is, and Telegram's "not modified" is not echoed.
+    // The answer is sent first for the same reason as above: a keyboard edit is not worth losing it.
+    await tg.send({ chatId: cq.message.chat.id }, pressAnswer(p, ok));
     const rows = (cq.message.reply_markup?.inline_keyboard ?? []).filter(
       (r) => !r.some((b) => b.callback_data.endsWith(`:${p.id}`)),
     );
-    await tg.editMarkup({ chatId: cq.message.chat.id }, cq.message.message_id, { inline_keyboard: rows });
-    await tg.send({ chatId: cq.message.chat.id }, pressAnswer(p, ok));
+    await tg.editMarkupQuietly({ chatId: cq.message.chat.id }, cq.message.message_id, { inline_keyboard: rows });
     return;
   }
   const m = u.message;
