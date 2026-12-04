@@ -28,6 +28,13 @@ export const DEFAULT_NOISE = [
   "^MARKUP_ERROR ",
 ];
 
+/**
+ * Benign shapes a deployment's own `incidents.noise` must never be able to switch off: the list replaces this one, and a
+ * READY close the watchdog put off is normally sitting in a lane key that holds a fault word (`fix-rate-limit-error`).
+ * Exempting only the word `waiting` would also work, so the line is matched whole instead (2026-12-04, incident-83abd865).
+ */
+export const ALWAYS_NOISE = ["^READY_CLOSE \\S+ waiting:"];
+
 /** Lines that are a fault even in a stdout log. */
 const FAULT =
   /error|failed|exception|traceback|enoent|eacces|timed? ?out|refused|denied|not found|name_taken|_FAILED|panic|fatal/i;
@@ -61,7 +68,7 @@ export const scanText = (
   at: string,
   noise: readonly string[] = DEFAULT_NOISE,
 ): IncidentState => {
-  const quiet = noise.map((n) => new RegExp(n, "i"));
+  const quiet = [...noise, ...ALWAYS_NOISE].map((n) => new RegExp(n, "i"));
   const seen = { ...state.seen };
   for (const line of text.split("\n")) {
     if (!line.trim() || quiet.some((q) => q.test(line)) || !FAULT.test(line)) continue;

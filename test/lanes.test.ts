@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { main } from "../src/cli.ts";
 import { existsSync } from "node:fs";
 import { Refusal } from "../src/refusal.ts";
 import { dutyTick } from "../src/duty.ts";
@@ -53,6 +54,25 @@ describe("lanes", () => {
       expect(existsSync(d.store.briefPath(key))).toBe(false);
     }
     expect(w.calls).toEqual([]);
+    expect(lead.received).toEqual([]);
+  });
+
+  test("done on a working pane is still refused with the unchanged message and exit 2 for the CLI", async () => {
+    const { w, d, lead, brief } = setup();
+    const lane = await startLane(d, "busy-lane", brief, { group: "w1" });
+    await ready(d, "busy-lane", "fixed", ["https://github.com/o/r/pull/1"]);
+    lead.received.length = 0;
+    w.panes.get(lane.paneId)!.status = "working";
+    // The CLI's only exception branch is `e instanceof Refusal` → exit 2 (src/cli.ts), so proving the thrown type and
+    // message here is what pins the user-facing contract for `dori done`.
+    const thrown = await main(["done", "busy-lane"], d).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(thrown).toBeInstanceOf(Refusal);
+    expect((thrown as Error).message).toBe("lane busy-lane pane is working; let it finish first");
+    expect(d.store.lane("busy-lane")?.status).toBe("ready");
+    expect(w.panes.has(lane.paneId)).toBe(true);
     expect(lead.received).toEqual([]);
   });
 

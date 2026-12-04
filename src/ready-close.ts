@@ -8,6 +8,7 @@ import { chatLanes } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { done } from "./lanes.ts";
 import { ghState } from "./loop.ts";
+import { PaneBusy } from "./refusal.ts";
 
 export const READY_CLOSE_HOURS = 2;
 const PR_RE = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
@@ -21,7 +22,19 @@ const prsSettled = async (d: Deps, prs: readonly RegExpExecArray[]): Promise<boo
   return true;
 };
 
-export type ReadyCloseEvent = { readonly key: string; readonly action: "closed" | "failed"; readonly detail?: string };
+// A pane still finishing its own turn cannot be closed yet. That is a wait for the next pass, not a failure: a failed
+// close is logged as `READY_CLOSE <key> failed: …`, which the incident scanner counted as a fault on every pass until
+// the lane's turn ended (2026-12-04, incident-83abd865). A blocked or error pane is not deferred: it never moves on its
+// own, so that close keeps failing until a person looks at it. A deferral is logged as `waiting`, which the scanner's
+// FAULT words (failed, error, refused …) do not match, so an ordinary turn never reaches the incident feed.
+export type ReadyCloseEvent = {
+  readonly key: string;
+  readonly action: "closed" | "deferred" | "failed";
+  readonly detail?: string;
+};
+
+export const readyCloseLine = (e: ReadyCloseEvent): string =>
+  `READY_CLOSE ${e.key} ${e.action === "deferred" ? "waiting" : e.action}${e.detail ? `: ${e.detail}` : ""}`;
 
 export async function readyClosePass(d: Deps): Promise<ReadyCloseEvent[]> {
   const now = d.now();
@@ -46,7 +59,8 @@ export async function readyClosePass(d: Deps): Promise<ReadyCloseEvent[]> {
       );
       events.push({ key: lane.key, action: "closed" });
     } catch (e) {
-      events.push({ key: lane.key, action: "failed", detail: e instanceof Error ? e.message : String(e) });
+      if (e instanceof PaneBusy) events.push({ key: lane.key, action: "deferred", detail: e.message });
+      else events.push({ key: lane.key, action: "failed", detail: e instanceof Error ? e.message : String(e) });
     }
   }
   return events;
