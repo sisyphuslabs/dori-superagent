@@ -17,7 +17,18 @@ export const CMD_MS = 45_000;
  * can stay loaded in Safari until it restarts and take a command it never answers, 2026-12-03). */
 const REHAND_MS = 6_000;
 
-export type BrowserOp = "tabs" | "open" | "go" | "snapshot" | "text" | "click" | "type" | "scroll" | "back";
+export type BrowserOp =
+  | "tabs"
+  | "open"
+  | "go"
+  | "snapshot"
+  | "text"
+  | "click"
+  | "type"
+  | "scroll"
+  | "back"
+  | "focus"
+  | "focusLogin";
 export type BrowserCmd = { readonly op: BrowserOp; readonly args?: Record<string, unknown> };
 export type BrowserResult = { readonly ok: boolean; readonly data?: unknown; readonly error?: string };
 

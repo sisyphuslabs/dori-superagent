@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "도리 손",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "맥손이 지브의 사파리에서 페이지를 읽고 누르는 손. 이 맥 안(127.0.0.1)의 도리 다리하고만 이야기한다.",
   "background": { "scripts": ["background.js"], "persistent": true },
   "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_idle" }],

@@ -12,6 +12,8 @@ import { findWindow, type MacTask, type Win } from "./mac.ts";
 import { enginePath, openEngine } from "./mac-engine.ts";
 import { type GoalResult, runGoal } from "./mac-goal.ts";
 import { sendCmd } from "./browser-bridge.ts";
+import { loginFront } from "./mac-login.ts";
+import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
 import { addTip, appendHistory, parseTip, tipPrompt, tipsOf } from "./mac-learn.ts";
@@ -135,6 +137,13 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
           ...(r.after ? { after: r.after } : {}),
         };
     }
+    const browser: Browser = (cmd) =>
+      sendCmd(config, cmd).catch((e: unknown) => ({
+        ok: false,
+        error: `도리 손 다리에 못 붙었어요: ${e instanceof Error ? e.message : String(e)}`,
+      }));
+    /** The app in front before a login brought Safari forward: it goes back to the front when the task ends. */
+    let front: string | undefined;
     const g = await runGoal(engine, goal, {
       ...base,
       think: (tier, p) => ask(tier, c.think ?? {}, p, run, macDir(config)),
@@ -152,13 +161,15 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
         console.log(`MAC_TIP ${app}: ${tip}`);
       },
       hold: async (task) => void (await submit(config, task, true)),
-      browser: (cmd) =>
-        sendCmd(config, cmd).catch((e: unknown) => ({
-          ok: false,
-          error: `도리 손 다리에 못 붙었어요: ${e instanceof Error ? e.message : String(e)}`,
-        })),
+      browser,
       waitCaptcha: (url, stillUp) => waitCaptcha(config, url, stillUp),
+      login: async (tabId) => {
+        const r = await loginFront(engine, tabId, { ...base, browser });
+        front ??= r.front;
+        return r;
+      },
     });
+    if (front) await run(["open", "-a", front], { timeoutMs: 10_000 });
     if (g.ok && g.recipe)
       writeFileSync(
         learnedPath(config),

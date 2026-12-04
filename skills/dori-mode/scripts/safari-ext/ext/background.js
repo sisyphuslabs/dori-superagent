@@ -44,6 +44,14 @@ const ops = {
     await loaded(t.id, LOAD_MS);
     return { tabId: t.id };
   },
+  // Only for a login with the owner's Apple Passwords: Safari's AutoFill list opens on the tab in front (mac-login.ts).
+  focus: async (a) => {
+    const t = await tabOf(a);
+    await browser.tabs.update(t.id, { active: true });
+    await browser.windows.update(t.windowId, { focused: true });
+    return { tabId: t.id };
+  },
+  focusLogin: (a) => inPage(a, { op: "focusLogin" }),
   snapshot: (a) => inPage(a, { op: "snapshot" }),
   text: (a) => inPage(a, { op: "text", max: a.max }),
   click: async (a) => {

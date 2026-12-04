@@ -23,26 +23,24 @@ import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
 import { doWeb, NO_PAGE, tabPage, webTurn, webView } from "./mac-web.ts";
-import type { Browser, TabSeen, WaitCaptcha, WebResult } from "./mac-web.ts";
+import type { TabSeen, WebDeps, WebResult } from "./mac-web.ts";
 
-export type GoalDeps = RunOpts & {
-  readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
-  readonly openApp: (app: string, url?: string) => Promise<void>;
-  /** Hold a dangerous step for the owner's 진행. */
-  readonly hold: (task: MacTask) => Promise<void>;
-  /** The name the Mac shows for an app the model named in English or Korean ("TextEdit" -> "텍스트 편집기"). */
-  readonly appName?: (app: string) => Promise<string>;
-  readonly autoSend?: boolean;
-  readonly settingsFree?: boolean;
-  /** A password / Touch ID sheet is up: tell the owner and wait until it closes (true) or gives up (false). */
-  readonly waitPassword?: (app: string, inWindow?: string) => Promise<boolean>;
-  /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
-  readonly tips?: (app: string) => readonly string[];
-  readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
-  /** 도리 손, the owner's Safari, and the wait on a captcha there (mac-web.ts); without it a web action fails. */
-  readonly browser?: Browser;
-  readonly waitCaptcha?: WaitCaptcha;
-};
+export type GoalDeps = RunOpts &
+  WebDeps & {
+    readonly think: (tier: Tier, prompt: string) => Promise<Thought>;
+    readonly openApp: (app: string, url?: string) => Promise<void>;
+    /** Hold a dangerous step for the owner's 진행. */
+    readonly hold: (task: MacTask) => Promise<void>;
+    /** The name the Mac shows for an app the model named in English or Korean ("TextEdit" -> "텍스트 편집기"). */
+    readonly appName?: (app: string) => Promise<string>;
+    readonly autoSend?: boolean;
+    readonly settingsFree?: boolean;
+    /** A password / Touch ID sheet is up: tell the owner and wait until it closes (true) or gives up (false). */
+    readonly waitPassword?: (app: string, inWindow?: string) => Promise<boolean>;
+    /** The tips learned for an app, and how one is learned after a task that failed one way and worked another. */
+    readonly tips?: (app: string) => readonly string[];
+    readonly learnTip?: (app: string, turns: readonly Turn[]) => Promise<void>;
+  };
 
 export type GoalResult = {
   readonly ok: boolean;
@@ -232,10 +230,11 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       title = act.do === "look" ? act.window : undefined;
     if (!web) app = act.app;
     const r: WebResult = web
-      ? await doWeb(act, { browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped })
+      ? await doWeb(act, { browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped, login: d.login })
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
-    onWeb = web && tab !== undefined;
+    if (r.app) app = r.app;
+    onWeb = web && tab !== undefined && !r.app;
     if (act.do !== "look") acted = true;
     if (r.ok && act.do === "type") typed.push(act.text);
     if (r.end) return finish(false, r.end.text, r.end.held);

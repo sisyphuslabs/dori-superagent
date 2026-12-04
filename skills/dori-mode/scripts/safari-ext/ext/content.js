@@ -79,6 +79,18 @@
       return { clicked: m.ref };
     }
     if (m.op === "type") return type(m.ref, m.text, m.submit);
+    if (m.op === "focusLogin") {
+      // The account field before the password field, else the password field: Safari fills both from its list.
+      const pw = [...document.querySelectorAll("input[type=password]")].find(shown);
+      if (!pw) throw new Error("no login field on this page");
+      const fields = [...(pw.form || document).querySelectorAll("input")].filter(shown);
+      const user = fields
+        .slice(0, fields.indexOf(pw))
+        .reverse()
+        .find((e) => /^(text|email|tel|)$/i.test(e.type || ""));
+      (user || pw).focus();
+      return { focused: user ? "account" : "password" };
+    }
     if (m.op === "scroll") {
       window.scrollBy(0, m.dy);
       return { y: window.scrollY };

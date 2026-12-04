@@ -2,7 +2,19 @@
 import { type Command, die } from "./cli-context.ts";
 import { BRIDGE_PORT, type BrowserOp, bridgeToken, makeBridge, sendCmd } from "./browser-bridge.ts";
 
-const OPS: readonly BrowserOp[] = ["tabs", "open", "go", "snapshot", "text", "click", "type", "scroll", "back"];
+const OPS: readonly BrowserOp[] = [
+  "tabs",
+  "open",
+  "go",
+  "snapshot",
+  "text",
+  "click",
+  "type",
+  "scroll",
+  "back",
+  "focus",
+  "focusLogin",
+];
 
 const browser: Command = async ({ positionals, opt, values, config }) => {
   const sub = positionals[0] ?? die(`browser serve | ${OPS.join(" | ")}`);
