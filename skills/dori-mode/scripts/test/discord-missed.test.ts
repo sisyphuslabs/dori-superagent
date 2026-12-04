@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 
-import { batches } from "../src/messenger/discord-answers-batch.ts";
+import { batches } from "../src/messenger/reply-loop.ts";
 import type { Inbound } from "../src/messenger/discord-gateway.ts";
-import { missedPrompt } from "../src/messenger/discord-handoff.ts";
+import { missedPrompt } from "../src/messenger/discord-answers.ts";
 import { missedTalk } from "../src/messenger/discord-missed.ts";
 
 const msg = (id: string, author: string, text: string, channel = "c1"): Inbound => ({
@@ -55,7 +55,7 @@ test("messages waiting at once in one channel and log are one batch: the answer 
     { channel: "c2", messageId: "5", sessionPath: "/s", offset: 150 },
   ]);
   expect(b).toHaveLength(2);
-  const c1 = b.find((x) => x.channel === "c1");
+  const c1 = b.find((x) => x.room === "c1");
   expect(c1?.replyTo).toBe("1575506964832583764");
   expect(c1?.from).toBe(90);
   expect(c1?.items.map((i) => i.offset)).toEqual([100, 200, 300]);

@@ -11,18 +11,20 @@
  * more: a line that reads like a standing order ("답은 …만 쓰고") is taken as a command and repeated by a lane that
  * answers in prose, and the watchdog then sees one command run over and over.
  */
-import { appendFileSync } from "node:fs";
-import { join } from "node:path";
-
-import type { SessionRef } from "../../../../../src/runtime/types.ts";
-import { type DoriConfig, fill } from "../config.ts";
-import { type ChosenRuntimes, type Clock, type Runner, run as realRun, runtimesOf } from "../run.ts";
-import { readScreen, sendVerified, statusLookup } from "../sessions.ts";
+import type { DoriConfig } from "../config.ts";
+import { fill } from "../config.ts";
+import type { ChosenRuntimes, Clock, Runner } from "../run.ts";
+import { run as realRun, runtimesOf } from "../run.ts";
+import { statusLookup } from "../sessions.ts";
 import type { Discord } from "./discord.ts";
 import type { Inbound } from "./discord-gateway.ts";
+import { postAnswer, roomWhere } from "./channel.ts";
 import { laneAnswerer } from "./discord-lane-answer.ts";
-import { resolveLeadRef, sessionPathForPane } from "./discord-pane.ts";
-import { lastAnswer, postAnswer, sessionSize } from "./discord-reply.ts";
+import { discordChannel } from "./discord-channel.ts";
+import { handOff } from "./handoff.ts";
+import { lastAnswer, sessionSize } from "./answer-log.ts";
+import { resolveLeadRef, sessionPathForPane } from "./pane.ts";
+import { note } from "./room-state.ts";
 
 export type LaneAnswer = { readonly stop: () => void; readonly enqueue: (inbound: Inbound) => Promise<boolean> };
 
@@ -31,22 +33,6 @@ const MAX_WAIT_MS = 20 * 60 * 1000;
 const clock = { now: () => Date.now(), sleep: (ms: number) => Bun.sleep(ms) };
 
 /** True when the lane's input box already holds unsent text: typing then would append to it, not send. */
-const draftPresent = async (rts: ChosenRuntimes, ref: SessionRef): Promise<boolean> => {
-  let screen: string;
-  try {
-    screen = await readScreen(rts, ref, 40);
-  } catch {
-    return true;
-  }
-  const lines = screen.split("\n").map((line) => line.replace(/\s+$/, ""));
-  const at = lines.findLastIndex((line) => line.trimStart().startsWith("❯"));
-  if (at < 0) return false;
-  const box = lines.slice(at + 1);
-  const end = box.findIndex((line) => /^[─━]{10,}/.test(line.trim()));
-  return box.slice(0, end < 0 ? box.length : end).some((line) => line.trim() !== "");
-};
-
-/** Hands one room message to the lane and reads its answer from the lane's log, or undefined when the lane cannot take it. */
 const askLane = async (
   config: DoriConfig,
   rts: ChosenRuntimes,
@@ -58,12 +44,11 @@ const askLane = async (
   if (!ref) return undefined;
   const sessionLog = await sessionPath();
   if (!sessionLog) return undefined;
-  const status = await statusLookup(rts, ref);
-  if (status.status === undefined || status.status === "shell" || status.status === "gone") return undefined;
-  if (await draftPresent(rts, ref)) return undefined;
+  // The prompt is the message's name and nothing else: a line that reads like a standing order is repeated by a
+  // lane that answers in prose, and the watchdog then sees one command run over and over.
+  const prompt = `${roomWhere("디코 수신", { platform: "discord", room: inbound.channel, messageId: inbound.messageId, author: inbound.author, text: inbound.text }, "채널")} · 세션기록=${sessionLog}`;
   const size = sessionSize(sessionLog);
-  const prompt = `디코 수신 · 채널=${inbound.channel} msg=${inbound.messageId} · 세션기록=${sessionLog}`;
-  if ((await sendVerified(rts, clock, ref, prompt)) === "failed") return undefined;
+  if (!(await handOff(rts, ref, prompt))) return undefined;
   const started = clock.now();
   // The lane starts a turn for this message; the answer is read once that turn has ended, because a working lane may
   // still be writing it. A lane that never starts working (a refused prompt) is read on the next pass anyway.
@@ -77,12 +62,6 @@ const askLane = async (
   return undefined;
 };
 
-const note = (config: DoriConfig, line: string): void => {
-  try {
-    appendFileSync(join(config.stateDir, "discord-replies.log"), `[${new Date().toISOString()}] ${line}\n`);
-  } catch {}
-};
-
 export const startLaneAnswers = (
   discord: Discord,
   config: DoriConfig,
@@ -91,6 +70,7 @@ export const startLaneAnswers = (
   sessionPath: () => Promise<string | undefined> = () => sessionPathForPane(config, rts),
   pollClock: Clock = clock,
 ): LaneAnswer => {
+  const channel = discordChannel(discord);
   const answer = laneAnswerer({
     stateDir: config.stateDir,
     selfId: config.discordSelfId ?? "",
@@ -100,12 +80,12 @@ export const startLaneAnswers = (
       if (hook?.length) {
         const r = await run(fill(hook, { channel: inbound.channel, message: inbound.messageId, text }));
         if (r.code === 0) return true;
-        note(config, `lane reply hook failed for ${inbound.messageId}: ${r.err.slice(0, 160)}`);
+        note(config.stateDir, `lane reply hook failed for ${inbound.messageId}: ${r.err.slice(0, 160)}`, "discord");
       }
-      await postAnswer(discord, inbound.channel, inbound.messageId, text);
+      await postAnswer(channel, { platform: "discord", room: inbound.channel, messageId: inbound.messageId }, text);
       return true;
     },
-    note: (line) => note(config, line),
+    note: (line) => note(config.stateDir, line, "discord"),
   });
   return { stop: () => {}, enqueue: answer };
 };

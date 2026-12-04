@@ -8,7 +8,7 @@ import { DiscordInbound } from "./messenger/discord-inbound.ts";
 import { startDiscordReplies } from "./messenger/discord-answers.ts";
 import { addressedElsewhere } from "./messenger/discord-bot-replies.ts";
 import { missedTalk } from "./messenger/discord-missed.ts";
-import { sessionPathForPane } from "./messenger/discord-pane.ts";
+import { sessionPathForPane } from "./messenger/pane.ts";
 import {
   channelGuild,
   channelHistory,

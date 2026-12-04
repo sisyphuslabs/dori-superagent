@@ -1,3 +1,9 @@
+/**
+ * The room's pane, for every messenger: the lane named by `leadPane`, and the session log that lane's own agent
+ * process published. Both are messenger-neutral. On 2026-12-04 a lane that opened later in the same cwd took
+ * the newest file's place and the room's answer was read there, where it was not (PR #11); every messenger now
+ * finds its log the same way, through the pane's own process, so none of them can read another lane's answer.
+ */
 import type { SessionInfo, SessionRef } from "../../../../../src/runtime/types.ts";
 import type { DoriConfig } from "../config.ts";
 import { type ChosenRuntimes, run, runtimesOf } from "../run.ts";
@@ -53,4 +59,23 @@ export const sessionPathForPane = async (
     ...(probe.pgid === undefined ? [] : [probe.pgid]),
   ];
   return pids.length === 0 ? undefined : sessionLogOfPids(config.sessionsDir, cwd, pids);
+};
+
+/**
+ * The pane's log, retried for a moment. The first probe after a pane starts can report no foreground for up to ~0.5s
+ * (#209) and a holder record is written just after; a room message is handed over once and never redelivered, so a
+ * miss that is only a moment of that window must not lose it.
+ */
+export const sessionPathForPaneWhenReady = async (
+  config: Parameters<typeof sessionPathForPane>[0],
+  rts: Parameters<typeof sessionPathForPane>[1] = undefined,
+  attempts = 3,
+  waitMs = 400,
+): Promise<string | undefined> => {
+  for (let i = 0; i < attempts; i++) {
+    const path = await sessionPathForPane(config, rts).catch(() => undefined);
+    if (path !== undefined) return path;
+    if (i < attempts - 1) await Bun.sleep(waitMs);
+  }
+  return undefined;
 };

@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { formatInbound, toInbound } from "../src/messenger/discord-message.ts";
-import { answerText, lastAnswer, linkify, MAX_DISCORD_CHARS, splitForDiscord } from "../src/messenger/discord-reply.ts";
+import { answerText, lastAnswer } from "../src/messenger/answer-log.ts";
+import { splitForLimit } from "../src/messenger/channel.ts";
+import { linkify, MAX_DISCORD_CHARS } from "../src/messenger/discord-channel.ts";
 
 const message = (extra: Record<string, unknown>) => ({
   id: "2",
@@ -29,17 +31,19 @@ test("a reply carries the whole replied-to text, past the old 300-character prev
   expect(formatInbound(inbound!)).toContain(`reply_text=${JSON.stringify(long)}`);
 });
 
-test("splitForDiscord keeps every character and marks each continuation", () => {
+test("splitForLimit keeps every character and marks each continuation", () => {
   const text = `${"문장이다. ".repeat(400)}끝`;
-  const parts = splitForDiscord(text);
+  const parts = splitForLimit(text, MAX_DISCORD_CHARS);
   expect(parts.length).toBeGreaterThan(1);
   for (const part of parts) expect(part.length).toBeLessThanOrEqual(MAX_DISCORD_CHARS);
   expect(parts.slice(0, -1).every((part) => part.endsWith("…(이어서)"))).toBe(true);
   expect(parts.join("").replaceAll("…(이어서)", "").replaceAll(" ", "")).toBe(text.replaceAll(" ", ""));
 });
 
-test("splitForDiscord leaves a message under the limit whole", () => {
-  expect(splitForDiscord("  짧은 답  ")).toEqual(["짧은 답"]);
+test("splitForLimit leaves a message under the limit whole, and a messenger without a limit always whole", () => {
+  expect(splitForLimit("  짧은 답  ", MAX_DISCORD_CHARS)).toEqual(["짧은 답"]);
+  const long = "가".repeat(5_000);
+  expect(splitForLimit(long, undefined)).toEqual([long]);
 });
 
 test("answerText never posts the routing line, and needs an answer after it", () => {
