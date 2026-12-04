@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import { startDiscordReplies } from "../src/messenger/discord-answers.ts";
-import { sessionPathForPane } from "../src/messenger/discord-pane.ts";
+import { sessionPathForPane } from "../src/messenger/pane.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
 import { Discord } from "../src/messenger/discord.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";

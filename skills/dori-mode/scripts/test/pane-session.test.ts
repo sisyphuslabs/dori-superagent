@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
-import { sessionPathForPane } from "../src/messenger/discord-pane.ts";
+import { sessionPathForPane, sessionPathForPaneWhenReady } from "../src/messenger/pane.ts";
 import { sessionLogOfPids, thisBootAtMs } from "../src/messenger/session-log.ts";
 import type { ChosenRuntimes } from "../src/run.ts";
 
@@ -174,4 +174,42 @@ test("a pane no runtime lists gets no path at all", () =>
     session(sessionsDir, "2026-12-04T06-21-20-145Z", DISCORD_ID, ROOM_PID);
     const rts = paneRuntime([]);
     expect(await sessionPathForPane(configFor(stateDir, "nobody"), rts)).toBeUndefined();
+  }));
+
+test("a holder record left by an earlier boot is not this pane's, however well the pid matches", () =>
+  withState(async (stateDir) => {
+    const sessionsDir = join(stateDir, "sessions");
+    const dir = sessionDir(sessionsDir);
+    mkdirSync(join(dir, "session-holders", DISCORD_ID), { recursive: true });
+    writeFileSync(join(dir, `2026-12-03T06-21-20-145Z_${DISCORD_ID}.jsonl`), "");
+    writeFileSync(
+      join(dir, "session-holders", DISCORD_ID, `${ROOM_PID}.json`),
+      JSON.stringify({ pid: ROOM_PID, bootAtMs: thisBootAtMs() - 600_000, cwd: CWD }),
+    );
+    const rts = paneRuntime([{ id: ROOM, name: "discord-chat", cwd: CWD, pid: ROOM_PID }]);
+    expect(await sessionPathForPane(configFor(stateDir), rts)).toBeUndefined();
+  }));
+
+test("a probe that has not caught up yet is retried, so a message in that window is not lost", () =>
+  withState(async (stateDir) => {
+    const sessionsDir = join(stateDir, "sessions");
+    const live = session(sessionsDir, "2026-12-04T06-21-20-145Z", DISCORD_ID, ROOM_PID);
+    let probes = 0;
+    const rts = {
+      for: () => ({
+        list: async () => [{ ref: { runtime: "hc", id: ROOM }, name: "discord-chat", cwd: CWD, pid: ROOM_PID }],
+        probe: async () => {
+          probes += 1;
+          return probes === 1
+            ? { status: "idle" as const, shellInFront: false }
+            : {
+                status: "idle" as const,
+                shellInFront: false,
+                foreground: [{ name: "omo", argv: ["omo"], pid: ROOM_PID }],
+              };
+        },
+      }),
+    } as unknown as ChosenRuntimes;
+    expect(await sessionPathForPaneWhenReady(configFor(stateDir), rts, 3, 0)).toBe(live);
+    expect(probes).toBeGreaterThan(1);
   }));

@@ -12,7 +12,8 @@ import { join } from "node:path";
 
 import type { Discord } from "./discord.ts";
 import type { Inbound } from "./discord-gateway.ts";
-import { splitForDiscord } from "./discord-reply.ts";
+import { splitForLimit } from "./channel.ts";
+import { MAX_DISCORD_CHARS } from "./discord-channel.ts";
 
 /** The name Dori answers to when a bot calls it in the room. */
 export const DORI_NAME = "dori";
@@ -152,7 +153,7 @@ export const botAnswerer = (deps: {
     }
     try {
       const ids: string[] = [];
-      for (const [index, part] of splitForDiscord(text).entries()) {
+      for (const [index, part] of splitForLimit(text, MAX_DISCORD_CHARS).entries()) {
         ids.push(await deps.discord.send(inbound.channel, part, index === 0 ? inbound.messageId : undefined));
       }
       writeBudget(path, { ...counts, [inbound.channel]: { ...counts[inbound.channel], [inbound.author]: spent + 1 } });

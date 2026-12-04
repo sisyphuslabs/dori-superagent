@@ -1,4 +1,8 @@
-/** The reply loop's state on disk: the messages still waiting for an answer, and the log of what was posted. */
+/**
+ * The reply loop's state on disk: the messages still waiting for an answer, and the log of what was posted. Each
+ * messenger keeps its own file (`discord-reply-pending.json`, `telegram-reply-pending.json`), so one messenger's
+ * pending list is never read and posted by another.
+ */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -7,6 +11,8 @@ export type Pending = {
   messageId: string;
   sessionPath: string;
   offset: number;
+  /** The thread or topic the answer belongs in, for a messenger that threads its rooms. */
+  thread?: string;
   /** The message body, carried so the lane answers from it instead of opening the session log first. */
   text?: string;
   /** Who wrote the message, shown to the pane so it knows whose words it is answering. */
@@ -19,8 +25,8 @@ export type Pending = {
   ownFrom?: number;
 };
 
-export const pendingPath = (stateDir: string): string => join(stateDir, "discord-reply-pending.json");
-export const logPath = (stateDir: string): string => join(stateDir, "discord-replies.log");
+export const pendingPath = (stateDir: string, name = "discord"): string => join(stateDir, `${name}-reply-pending.json`);
+export const logPath = (stateDir: string, name = "discord"): string => join(stateDir, `${name}-replies.log`);
 
 export const readPending = (path: string): Pending[] => {
   try {
@@ -37,8 +43,8 @@ export const writePending = (path: string, pending: readonly Pending[]): void =>
   } catch {}
 };
 
-export const note = (stateDir: string, line: string): void => {
+export const note = (stateDir: string, line: string, name = "discord"): void => {
   try {
-    appendFileSync(logPath(stateDir), `[${new Date().toISOString()}] ${line}\n`);
+    appendFileSync(logPath(stateDir, name), `[${new Date().toISOString()}] ${line}\n`);
   } catch {}
 };
