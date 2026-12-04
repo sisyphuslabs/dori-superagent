@@ -1,6 +1,7 @@
 /**
  * Telegram's channel: the room is a chat, and an answer goes back into the topic the message came from, so it lands
- * beside the question instead of in General. Telegram takes an answer whole, so no body is cut.
+ * beside the question instead of in General. A body is still cut: Telegram rejects anything past 4096 characters, and a
+ * long answer is split into parts that arrive in order rather than refused.
  */
 import type { Channel, RoomMessage } from "./channel.ts";
 import { promptOf, roomWhere } from "./channel.ts";

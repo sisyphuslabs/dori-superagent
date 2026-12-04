@@ -28,12 +28,18 @@ export type Pending = {
 export const pendingPath = (stateDir: string, name = "discord"): string => join(stateDir, `${name}-reply-pending.json`);
 export const logPath = (stateDir: string, name = "discord"): string => join(stateDir, `${name}-replies.log`);
 
-export const readPending = (path: string): Pending[] => {
+export const readPending = (path: string): Pending[] => readPendingStrict(path) ?? [];
+
+/**
+ * The pending list, or undefined when the file could not be read. The reply loop rewrites this file after every batch, so
+ * a read that happens mid-write can fail; a caller that treats that as "nothing pending" stops before it should.
+ */
+export const readPendingStrict = (path: string): Pending[] | undefined => {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return Array.isArray(parsed) ? (parsed as Pending[]) : [];
+    return Array.isArray(parsed) ? (parsed as Pending[]) : undefined;
   } catch {
-    return [];
+    return undefined;
   }
 };
 

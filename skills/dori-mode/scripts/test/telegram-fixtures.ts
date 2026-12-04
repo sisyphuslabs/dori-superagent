@@ -3,7 +3,7 @@
  * and a poll that returns the given updates once. The real chat id, topic and owner are constants because the answer
  * must go back to that exact room.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,6 +31,9 @@ export const withState = async (run: (stateDir: string) => Promise<void> | void)
 
 const assistant = (text: string) =>
   `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text }] } })}\n`;
+
+/** The answer the pane writes into its log, so the tests assert against one value. */
+export const ANSWER = "답";
 
 export const paneSession = (sessionsDir: string): string => {
   const id = "01234567-89ab-cdef-0123-456789abcdef";
@@ -63,6 +66,12 @@ export const telegramEnv = () => ({
 
 export const recorder = (updates: readonly unknown[], onAnswer: (text: string) => void = () => {}) => {
   const seen: HttpRequest[] = [];
+  let signalled: () => void = () => {};
+  // The answer's own send is the event a round-trip test waits on: the receiver does not settle in one-shot mode, and a
+  // receiver that dies before answering must fail the test rather than let it assert on empty lists.
+  const answered = new Promise<void>((resolve) => {
+    signalled = resolve;
+  });
   const http: Http = async (req) => {
     seen.push(req);
     if (req.url.endsWith("/getUpdates")) {
@@ -71,6 +80,7 @@ export const recorder = (updates: readonly unknown[], onAnswer: (text: string) =
     }
     if (req.url.endsWith("/sendMessage")) {
       onAnswer(String((JSON.parse(String(req.body)) as { text?: string }).text ?? ""));
+      signalled();
       return ok({ ok: true, result: { message_id: 78 } });
     }
     return ok({ ok: true, result: true });
@@ -79,7 +89,7 @@ export const recorder = (updates: readonly unknown[], onAnswer: (text: string) =
     seen
       .filter((r) => r.url.endsWith("/sendMessage"))
       .map((r) => JSON.parse(String(r.body)) as Record<string, unknown>);
-  return { http, sends };
+  return { http, answered, sends };
 };
 
 export const paneRuntime = (sessionLog: string, delivered: string[]) => {
@@ -94,7 +104,7 @@ export const paneRuntime = (sessionLog: string, delivered: string[]) => {
       },
       deliver: async (_ref: unknown, text: string) => {
         delivered.push(text);
-        writeFileSync(sessionLog, assistant("답"));
+        writeFileSync(sessionLog, assistant(ANSWER));
         started = true;
         reads = 0;
         return { kind: "delivered" as const };
@@ -113,3 +123,57 @@ export const paneRuntime = (sessionLog: string, delivered: string[]) => {
 export const noRunner: Runner = async (): Promise<Ran> => ({ code: 0, out: "", err: "" });
 
 export const clock = { now: () => Date.now(), sleep: async (ms: number) => await Bun.sleep(Math.min(ms, 5)) };
+
+/**
+ * Resolves when the pane is handed its next prompt. A run does not settle on its own in these tests, so a test waits on
+ * the event it means rather than on a timeout: a receiver that dies fails the test instead of passing it with empty lists.
+ */
+export const handOver = (delivered: string[]): Promise<string> => {
+  const seen = delivered.length;
+  return new Promise((resolve) => {
+    const tick = (): void => {
+      if (delivered.length > seen) resolve(delivered[seen] as string);
+      else setTimeout(tick, 2);
+    };
+    tick();
+  });
+};
+
+/** A run's own rejection fails the test: a receiver that cannot start must not read as "nothing happened". */
+export const crashFails = (): { finished: Promise<void>; settle: (e?: unknown) => void } => {
+  let settle: (e?: unknown) => void = () => {};
+  const finished = new Promise<void>((_resolve, reject) => {
+    settle = (e?: unknown) => {
+      if (e !== undefined) reject(e);
+    };
+  });
+  return { finished, settle };
+};
+
+/** Resolves once the poll offset is saved past the first update: proof the receiver ran at all. */
+export const offsetSaved = (stateDir: string): Promise<void> =>
+  new Promise((resolve) => {
+    const tick = (): void => {
+      try {
+        // The store keeps a bare integer, not JSON.
+        if (Number(readFileSync(join(stateDir, "telegram-offset"), "utf8").trim()) > 0) {
+          resolve();
+          return;
+        }
+      } catch {
+        // Not written yet.
+      }
+      setTimeout(tick, 2);
+    };
+    tick();
+  });
+
+/** Resolves on the first answer posted to the room. */
+export const posted = (sent: string[]): Promise<void> =>
+  new Promise((resolve) => {
+    const tick = (): void => {
+      if (sent.length > 0) resolve();
+      else setTimeout(tick, 2);
+    };
+    tick();
+  });

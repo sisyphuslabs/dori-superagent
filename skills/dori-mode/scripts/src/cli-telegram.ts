@@ -7,12 +7,21 @@
  * The message goes to the room's pane through the shared reply loop, so its answer lands back in this chat — in the
  * topic it came from — and nowhere else.
  */
+import { existsSync, statSync } from "node:fs";
+
 import type { DoriConfig } from "./config.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { forPane } from "./messenger/channel.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { startReplyLoop } from "./messenger/reply-loop.ts";
-import { note, pendingPath, readPending, writePending } from "./messenger/room-state.ts";
+import {
+  type Pending,
+  note,
+  pendingPath,
+  readPending,
+  readPendingStrict,
+  writePending,
+} from "./messenger/room-state.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { telegramChannel } from "./messenger/telegram-channel.ts";
 import { envInt, fileTgInboundStore, type TgInbound, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -86,9 +95,19 @@ const drain = async (clock: Clock, stateDir: string, pollMs: number, owed: Reado
   // The wait is taken from the injected clock so a test can drive the timeout instead of sleeping 20 minutes.
   const started = clock.now();
   const path = pendingPath(stateDir, "telegram");
+  let unreadable = 0;
   while (clock.now() - started < DRAIN_MS) {
+    const pending = readPendingStrict(path);
+    // An unreadable file is not an empty one: the reply loop rewrites it after every batch, so a momentary read failure
+    // would read as "nothing owed" and end a one-shot pass before the rest of this run's answers are posted.
+    if (pending === undefined) {
+      if (++unreadable > 3) return;
+      await clock.sleep(pollMs);
+      continue;
+    }
+    unreadable = 0;
     // Only this pass's messages: a stale pending file from a crashed run is not this run's to wait on.
-    if (!readPending(path).some((p) => owed.has(p.messageId))) return;
+    if (!pending.some((p) => owed.has(p.messageId))) return;
     await clock.sleep(pollMs);
   }
 };
@@ -121,8 +140,21 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
   const oneShot = minutes <= 0;
   // A previous run's pending entry must never be answered by this one: its `offset` points into a log this run did not
   // write, so the reply loop would post whatever the pane said last — a different, later message's answer — into the
-  // room. The file is cleared before the first hand-over, so every entry in it is this run's.
-  writePending(pendingPath(config.stateDir, "telegram"), []);
+  // room. Only entries that can still be answered are dropped with it: a message whose answer is still on its way (the
+  // reply loop waits up to 20 minutes) keeps its place across a restart, and one whose session log is gone is dropped
+  // and said out loud, so the loss is visible instead of silent.
+  const pendingFile = pendingPath(config.stateDir, "telegram");
+  const kept: Pending[] = [];
+  for (const p of readPending(pendingFile)) {
+    // Strictly past the offset: an entry is live only if the pane has written something for it since. An empty log at
+    // offset 0 is exactly the stale shape — nothing was written, so there is no answer to wait for.
+    if (p.sessionPath !== "" && existsSync(p.sessionPath) && statSync(p.sessionPath).size > p.offset) {
+      kept.push(p);
+      continue;
+    }
+    note(config.stateDir, `dropped a pending answer for ${p.messageId}: its session log is gone`, "telegram");
+  }
+  writePending(pendingFile, kept);
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
   await telegramInboundLoop(
@@ -150,8 +182,10 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
     (m) => console.log(`WARN ${m}`.slice(0, 300)),
   );
   // One-shot (`minutes = 0`) still owes an answer to what it just handed over: the poll returns at once, so the chain
-  // is awaited, then the reply loop is left running until this pass's messages are answered.
+  // is awaited, then the reply loop is left running until this pass's messages are answered. A pending entry kept from a
+  // previous run is owed too — its answer may still be on its way — so its id joins the set before the loop is stopped.
   await chain;
+  for (const p of readPending(pendingPath(config.stateDir, "telegram"))) if (oneShot) owed.add(p.messageId);
   await drain(clock, config.stateDir, deps.pollMs ?? 500, owed);
   replies.stop();
 };
