@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { riskyCommits, syncBrief, syncKey, syncMessage } from "../src/upstream.ts";
+import { placementProblem } from "../../../../src/placement.ts";
 
 const commits = [
   "chore(deps): Bun 1.4.5 and dependencies to latest (#270)",
@@ -32,5 +33,6 @@ test("the lane's brief keeps the live checkout untouched and leaves applying to 
   expect(brief).toContain("라이브 체크아웃(~/dori-superagent)은 건드리지 말고");
   expect(brief).toContain("bun run ci");
   expect(brief).toContain("지브 승인 뒤");
+  expect(placementProblem(brief)).toBeUndefined();
   expect(syncKey("395149b1abcdef")).toBe("upstream-395149b1");
 });

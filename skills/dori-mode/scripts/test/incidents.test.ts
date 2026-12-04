@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { dueIncidents, incidentKey, issueBody, redact, scanText, signature } from "../src/incidents.ts";
+import { placementProblem } from "../../../../src/placement.ts";
+import { dueIncidents, incidentBrief, incidentKey, issueBody, redact, scanText, signature } from "../src/incidents.ts";
 
 const empty = { offsets: {}, seen: {} };
 
@@ -73,4 +74,12 @@ test("the issue names the log, the count and what the fixing lane should do; the
   expect(body).toContain("bun run ci");
   expect(incidentKey("Error: boom")).toMatch(/^incident-[0-9a-f]{8}$/);
   expect(incidentKey("Error: boom")).toBe(incidentKey("Error: boom"));
+});
+
+test("the backlog brief for a reported fault names the issue and passes the brief Placement check", () => {
+  const brief = incidentBrief("incident-1", "ENOENT: open <n>", "https://github.com/o/r/issues/9", "본문");
+  expect(brief).toContain("# incident-1: [자동 신고] ENOENT: open <n>");
+  expect(brief).toContain("이슈: https://github.com/o/r/issues/9");
+  expect(brief).toContain("본문");
+  expect(placementProblem(brief)).toBeUndefined();
 });

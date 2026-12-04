@@ -44,6 +44,8 @@ export const syncBrief = (r: SyncResult, key: string, upstream: string): string 
   [
     `# ${key}: 원본(${upstream}) 따라잡기`,
     "",
+    "Placement: none",
+    "",
     r.kind === "conflict"
       ? `충돌 파일: ${r.files.join(", ")}`
       : r.kind === "red"

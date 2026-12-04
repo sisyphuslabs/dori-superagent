@@ -103,3 +103,7 @@ export const issueBody = (sig: string, s: Seen): string =>
   ].join("\n");
 
 export const issueTitle = (sig: string): string => `[자동 신고] ${sig.slice(0, 90)}`;
+
+/** The backlog brief for a reported fault. Placement: none: the fix is in Dori's own tools, not product code. */
+export const incidentBrief = (key: string, sig: string, url: string, body: string): string =>
+  `# ${key}: ${issueTitle(sig)}\n\nPlacement: none\n\n이슈: ${url}\n\n${body}\n`;

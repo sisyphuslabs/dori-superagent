@@ -13,7 +13,15 @@ import {
 import { dirname, join } from "node:path";
 import { type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
-import { dueIncidents, type IncidentState, incidentKey, issueBody, issueTitle, scanText } from "./incidents.ts";
+import {
+  dueIncidents,
+  type IncidentState,
+  incidentBrief,
+  incidentKey,
+  issueBody,
+  issueTitle,
+  scanText,
+} from "./incidents.ts";
 import { run } from "./run.ts";
 
 export type IncidentsConfig = {
@@ -87,7 +95,7 @@ const incidents: Command = async ({ values, config }) => {
       const url = r.out.trim().split("\n").pop() ?? "";
       state = { ...state, seen: { ...state.seen, [sig]: { ...seen, issue: url } } };
       const brief = join(briefs, `${key}.md`);
-      writeFileSync(brief, `# ${key}: ${issueTitle(sig)}\n\n이슈: ${url}\n\n${body}\n`);
+      writeFileSync(brief, incidentBrief(key, sig, url, body));
       if (cfg.harness?.length)
         await run(
           [...cfg.harness, "backlog", "add", key, "--brief", brief, "--title", issueTitle(sig), "--priority", "3"],
