@@ -12,7 +12,7 @@ import { findWindow, type MacTask, type Win } from "./mac.ts";
 import { enginePath, openEngine } from "./mac-engine.ts";
 import { type GoalResult, runGoal } from "./mac-goal.ts";
 import { sendCmd } from "./browser-bridge.ts";
-import { loginFront } from "./mac-login.ts";
+import { frontBundle, loginFront, safariToFront } from "./mac-login.ts";
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
@@ -164,12 +164,12 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       browser,
       waitCaptcha: (url, stillUp) => waitCaptcha(config, url, stillUp),
       login: async (tabId) => {
-        const r = await loginFront(engine, tabId, { ...base, browser });
+        const r = await loginFront(engine, tabId, { ...base, browser, activate: safariToFront, frontApp: frontBundle });
         front ??= r.front;
         return r;
       },
     });
-    if (front) await run(["open", "-a", front], { timeoutMs: 10_000 });
+    if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
     if (g.ok && g.recipe)
       writeFileSync(
         learnedPath(config),

@@ -15,7 +15,7 @@ const loginPage: WebPage = {
   text: "",
 };
 
-const setup = (idle: number[]) => {
+const setup = (idle: number[], keyButton = true) => {
   const sent: string[] = [];
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   let safariFront = false;
@@ -28,6 +28,15 @@ const setup = (idle: number[]) => {
             { id: "1", app: "Aside", title: "채팅", focused: !safariFront },
             { id: "2", app: "Safari", title: "로그인", focused: safariFront },
           ],
+        };
+      if (method === "ax.snapshot")
+        return {
+          result: {
+            text:
+              params["target"] === "2" && keyButton
+                ? '- textfield [ref=e14] (focused)\n  - button "암호 자동 완성" [ref=e15]'
+                : "- textfield [ref=e14]",
+          },
         };
       return { result: {} };
     },
@@ -46,6 +55,11 @@ const setup = (idle: number[]) => {
     ownerIdleMs: () => idle.shift() ?? 120_000,
     waitMs: 10,
     maxWaits: 3,
+    frontApp: async () => (safariFront ? "com.apple.Safari" : "com.aside.app"),
+    activate: async () => {
+      sent.push("activate");
+      safariFront = true;
+    },
   };
   return { engine, sent, calls, waits, deps };
 };
@@ -54,9 +68,16 @@ test("a login waits while the owner is using the Mac, then opens Apple Passwords
   const s = setup([5_000, 120_000]);
   const r = await loginFront(s.engine, 7, s.deps);
   expect(r.ok).toBe(true);
-  expect(r.front).toBe("Aside");
+  expect(r.front).toBe("com.aside.app");
   expect(s.waits[0]).toBe(10);
-  expect(s.sent).toEqual(["focus", "focusLogin"]);
+  expect(s.sent).toEqual(["activate", "focus", "focusLogin"]);
+  expect(s.calls.find((c) => c.method === "ax.perform")?.params).toEqual({ ref: "e15", action: "AXPress" });
+  expect(s.calls.some((c) => c.method === "menus.select")).toBe(false);
+});
+
+test("without Safari's key button on the field, the 편집 > 자동 완성 > 암호… menu opens the list instead", async () => {
+  const s = setup([120_000], false);
+  expect((await loginFront(s.engine, 7, s.deps)).ok).toBe(true);
   const menu = s.calls.find((c) => c.method === "menus.select");
   expect(menu?.params).toEqual({ windowId: "2", path: [...PASSWORDS_MENU] });
 });
