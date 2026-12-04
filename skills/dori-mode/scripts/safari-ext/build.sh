@@ -8,9 +8,20 @@ tok="$HOME/.dori-superagent/secrets/browser-hand.token"
 res="$here/xcode/DoriHand/DoriHand Extension/Resources"
 cp "$here/ext/manifest.json" "$here/ext/content.js" "$res/"
 { printf 'const DORI_HAND_TOKEN = "%s";\n' "$(cat "$tok")"; cat "$here/ext/background.js"; } > "$res/background.js"
+# Signed with the owner's Apple Development certificate when an Apple account is in Xcode (2026-12-04), so Safari keeps
+# the extension across restarts without 'Allow unsigned extensions' and the Mac password. The team is the account's
+# first team in Xcode's own settings (DORI_HAND_TEAM overrides); without one it falls back to the local ad-hoc signature.
+team="${DORI_HAND_TEAM:-$(defaults export com.apple.dt.xcodebuild - 2>/dev/null | python3 -c 'import plistlib,sys
+d=plistlib.loads(sys.stdin.buffer.read()).get("IDEProvisioningTeamByIdentifier",{})
+print(next((t["teamID"] for ts in d.values() for t in ts if t.get("teamID")),""))' 2>/dev/null)}"
+if [ -n "$team" ]; then
+  sign=(-allowProvisioningUpdates DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic)
+else
+  sign=(CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="")
+fi
 cd "$here/xcode/DoriHand"
 xcodebuild -project DoriHand.xcodeproj -scheme DoriHand -configuration Release -derivedDataPath "$here/build" \
-  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" build | grep -E "^error|BUILD (SUCCEEDED|FAILED)"
+  "${sign[@]}" build | grep -E "^error|BUILD (SUCCEEDED|FAILED)"
 rm -rf "$HOME/Applications/DoriHand.app"
 mv "$here/build/Build/Products/Release/DoriHand.app" "$HOME/Applications/DoriHand.app"
 open -g "$HOME/Applications/DoriHand.app"
