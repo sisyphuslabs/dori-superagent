@@ -12,6 +12,10 @@ const retryAfter = (body: string): number | undefined => {
   }
 };
 
+export type InlineKeyboard = {
+  readonly inline_keyboard: { readonly text: string; readonly callback_data: string }[][];
+};
+
 export class Telegram {
   constructor(
     private readonly http: Http,
@@ -64,6 +68,24 @@ export class Telegram {
       text: guardText(text),
       ...(rich ? { parse_mode: "HTML" } : {}),
     });
+  }
+
+  /**
+   * Replaces a message's buttons. A tap that is answered twice asks for the same keyboard again, and Telegram answers
+   * that edit with 400 "message is not modified": the keyboard is already the one asked for, so the call succeeded in
+   * what it was for. Every other failure still throws.
+   */
+  async editMarkup(t: TgTarget, messageId: number, markup: InlineKeyboard): Promise<void> {
+    try {
+      await this.call("editMessageReplyMarkup", { chat_id: t.chatId, message_id: messageId, reply_markup: markup });
+    } catch (e) {
+      if (!(e instanceof MessengerError && e.status === 400 && /message is not modified/i.test(e.message))) throw e;
+    }
+  }
+
+  /** The message's buttons taken away; a message that already has none is done, not a failure. */
+  clearMarkup(t: TgTarget, messageId: number): Promise<void> {
+    return this.editMarkup(t, messageId, { inline_keyboard: [] });
   }
 
   /** Uploads a video (multipart, so no JSON body); Telegram bots may send files up to 50 MB. */

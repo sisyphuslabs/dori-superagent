@@ -87,12 +87,7 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
         callback_query_id: cq.id,
         text: ok ? `맥손이 "${label}"을(를) 누를게요` : "그 창은 이미 닫혔어요",
       });
-      if (cq.message)
-        await tg.call("editMessageReplyMarkup", {
-          chat_id: cq.message.chat.id,
-          message_id: cq.message.message_id,
-          reply_markup: { inline_keyboard: [] },
-        });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_CONSENT ${cp.id} ${cp.n} ok=${ok}`);
     }
     const fp = parseFixPress(cq.data);
@@ -102,12 +97,7 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
         text: fp.action === "go" ? "처리 중이에요" : "정리할게요",
       });
       const r = await decideFix(config, fp.key, fp.action === "go");
-      if (r.done && cq.message)
-        await tg.call("editMessageReplyMarkup", {
-          chat_id: cq.message.chat.id,
-          message_id: cq.message.message_id,
-          reply_markup: { inline_keyboard: [] },
-        });
+      if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       console.log(`DORICHAT_FIX ${fp.action} ${fp.key} done=${r.done}`);
       return void (await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line));
     }
@@ -115,12 +105,7 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
     if (mp?.action === "solved") {
       markSolved(config, mp.id);
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: "다시 볼게요" });
-      if (cq.message)
-        await tg.call("editMessageReplyMarkup", {
-          chat_id: cq.message.chat.id,
-          message_id: cq.message.message_id,
-          reply_markup: { inline_keyboard: [] },
-        });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC solved ${mp.id}`);
     }
     if (mp) {
@@ -131,12 +116,7 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
           ? `${mp.id}: 진행 — 맥손이 할게요`
           : `${mp.id}: 버렸어요`;
       await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
-      if (cq.message)
-        await tg.call("editMessageReplyMarkup", {
-          chat_id: cq.message.chat.id,
-          message_id: cq.message.message_id,
-          reply_markup: { inline_keyboard: [] },
-        });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return void console.log(`DORICHAT_MAC ${mp.action} ${mp.id} ok=${ok}`);
     }
     const p = parsePress(cq.data);
@@ -153,15 +133,12 @@ const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConfig, u: 
     await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text: pressAnswer(p, ok) });
     console.log(`DORICHAT_PRESS ${p.action} ${p.id} ok=${ok}`);
     if (!ok || !cq.message) return;
-    // The decided item's row goes away, so the same yes cannot be given twice.
+    // The decided item's row goes away, so the same yes cannot be given twice. A press whose row is already gone
+    // (a second tap on the same message) leaves the keyboard as it is, and Telegram's "not modified" is not echoed.
     const rows = (cq.message.reply_markup?.inline_keyboard ?? []).filter(
       (r) => !r.some((b) => b.callback_data.endsWith(`:${p.id}`)),
     );
-    await tg.call("editMessageReplyMarkup", {
-      chat_id: cq.message.chat.id,
-      message_id: cq.message.message_id,
-      reply_markup: { inline_keyboard: rows },
-    });
+    await tg.editMarkup({ chatId: cq.message.chat.id }, cq.message.message_id, { inline_keyboard: rows });
     await tg.send({ chatId: cq.message.chat.id }, pressAnswer(p, ok));
     return;
   }

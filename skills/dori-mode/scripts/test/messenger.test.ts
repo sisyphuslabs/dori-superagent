@@ -126,6 +126,39 @@ test("Telegram's retry_after in the error body is honored", async () => {
   expect(waited).toEqual([7000]);
 });
 
+test("a Telegram keyboard edit that changes nothing is already what was asked, not a failure", async () => {
+  const { http, seen } = fakeHttp(() =>
+    ok(
+      {
+        ok: false,
+        error_code: 400,
+        description:
+          "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+      },
+      400,
+    ),
+  );
+  const tg = new Telegram(http, sleeps().clock, "b");
+  await tg.clearMarkup({ chatId: 7 }, 42);
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url.split("/").pop()).toBe("editMessageReplyMarkup");
+  expect(JSON.parse(String(seen[0]?.body))).toEqual({
+    chat_id: 7,
+    message_id: 42,
+    reply_markup: { inline_keyboard: [] },
+  });
+});
+
+test("a Telegram keyboard edit that fails for another reason still throws", async () => {
+  const { http } = fakeHttp(() =>
+    ok({ ok: false, error_code: 400, description: "Bad Request: message to edit not found" }, 400),
+  );
+  const tg = new Telegram(http, sleeps().clock, "b");
+  const err = await tg.clearMarkup({ chatId: 7 }, 42).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(MessengerError);
+  expect((err as MessengerError).status).toBe(400);
+});
+
 test("a rich Telegram table escapes HTML and lines columns up inside one pre block", () => {
   expect(
     htmlTable(
