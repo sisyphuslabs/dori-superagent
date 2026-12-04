@@ -12,7 +12,7 @@ import { type Http, fetchHttp } from "./messenger/http.ts";
 import { forPane } from "./messenger/channel.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { startReplyLoop } from "./messenger/reply-loop.ts";
-import { note, pendingPath, readPending } from "./messenger/room-state.ts";
+import { note, pendingPath, readPending, writePending } from "./messenger/room-state.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { telegramChannel } from "./messenger/telegram-channel.ts";
 import { envInt, fileTgInboundStore, type TgInbound, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -82,13 +82,14 @@ const handOver = async (
 };
 
 /** Waits for the answers this pass is owed, by the message ids it enqueued, or until the wait runs out. */
-const drain = async (stateDir: string, pollMs: number, owed: ReadonlySet<string>): Promise<void> => {
-  const started = Date.now();
+const drain = async (clock: Clock, stateDir: string, pollMs: number, owed: ReadonlySet<string>): Promise<void> => {
+  // The wait is taken from the injected clock so a test can drive the timeout instead of sleeping 20 minutes.
+  const started = clock.now();
   const path = pendingPath(stateDir, "telegram");
-  while (Date.now() - started < DRAIN_MS) {
+  while (clock.now() - started < DRAIN_MS) {
     // Only this pass's messages: a stale pending file from a crashed run is not this run's to wait on.
     if (!readPending(path).some((p) => owed.has(p.messageId))) return;
-    await Bun.sleep(pollMs);
+    await clock.sleep(pollMs);
   }
 };
 
@@ -117,6 +118,11 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
 
   // Hand-overs are chained, never parallel: one pane, one draft box, one pending file. A loop-mode daemon keeps only
   // the tail of the chain (nothing waits on it), so its memory stays flat however long it runs.
+  const oneShot = minutes <= 0;
+  // A previous run's pending entry must never be answered by this one: its `offset` points into a log this run did not
+  // write, so the reply loop would post whatever the pane said last — a different, later message's answer — into the
+  // room. The file is cleared before the first hand-over, so every entry in it is this run's.
+  writePending(pendingPath(config.stateDir, "telegram"), []);
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
   await telegramInboundLoop(
@@ -137,7 +143,8 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
           note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram");
           return undefined;
         });
-        if (taken !== undefined) owed.add(taken);
+        // Only a one-shot pass drains, so only it needs the ids; a daemon would grow this set forever.
+        if (taken !== undefined && oneShot) owed.add(taken);
       });
     },
     (m) => console.log(`WARN ${m}`.slice(0, 300)),
@@ -145,6 +152,6 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
   // One-shot (`minutes = 0`) still owes an answer to what it just handed over: the poll returns at once, so the chain
   // is awaited, then the reply loop is left running until this pass's messages are answered.
   await chain;
-  await drain(config.stateDir, deps.pollMs ?? 500, owed);
+  await drain(clock, config.stateDir, deps.pollMs ?? 500, owed);
   replies.stop();
 };

@@ -11,6 +11,7 @@ import type { Channel, RoomMessage } from "../src/messenger/channel.ts";
 import { promptOf, roomWhere } from "../src/messenger/channel.ts";
 import { Discord } from "../src/messenger/discord.ts";
 import { discordChannel } from "../src/messenger/discord-channel.ts";
+import { telegramChannel } from "../src/messenger/telegram-channel.ts";
 import type { Http, HttpRequest } from "../src/messenger/http.ts";
 import { startReplyLoop } from "../src/messenger/reply-loop.ts";
 import { Slack } from "../src/messenger/slack.ts";
@@ -20,19 +21,9 @@ import { bodyOf, config, laneRuntime, recorder, sessionLogIn, withState } from "
 const quiet = { now: () => 0, sleep: async () => {} };
 
 /**
- * Each messenger's channel, built here on top of its real client so the shared loop is exercised the way a messenger
- * plugs into it. Only Discord's channel ships today; Telegram and Slack are built from their own clients in the test,
- * which is what proves the loop is messenger-neutral before either one is moved onto it.
+ * Each messenger's channel: the real shipped one where it exists, built from its own client, so the shared loop is
+ * exercised exactly as production runs it. Slack's channel ships in its own PR, so it is built here from its client.
  */
-const telegramChannel = (tg: Telegram): Channel => ({
-  platform: "telegram",
-  prompt: (m: RoomMessage, sessionPath: string) =>
-    promptOf({ where: roomWhere("텔레 수신", m, "채팅"), m, sessionPath, answerHint: "텔레그램으로 올라갑니다" }),
-  post: async (t, part) => [
-    String(await tg.send({ chatId: t.room, ...(t.thread === undefined ? {} : { threadId: Number(t.thread) }) }, part)),
-  ],
-});
-
 const slackChannel = (slack: Slack): Channel => ({
   platform: "slack",
   prompt: (m: RoomMessage, sessionPath: string) =>

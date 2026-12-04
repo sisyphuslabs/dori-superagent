@@ -1,7 +1,7 @@
 /**
- * The telegram channel's own rules, each pinned to a failure a review found: a plain group message must not carry
- * `message_thread_id` (Telegram rejects it and the answer is lost), a media-only message must tell the lane what
- * arrived instead of pointing at a log that never had it, and an answer quoting `$(` must still be posted.
+ * The telegram channel's own rules: a plain group message must not carry `message_thread_id` (Telegram rejects it and
+ * the answer is lost), a real forum topic keeps it, and an answer quoting `$(` must still be posted instead of being
+ * refused. The media-only body and the edit-suppression live in the receiver's own test.
  */
 import { expect, test } from "bun:test";
 

@@ -58,10 +58,10 @@ const config = (stateDir: string): DoriConfig => ({
 });
 
 /**
- * The poll hands over one owner message in a topic and then returns nothing, so the receiver's single pass can end.
- * Every send is recorded, and the answer's send is the event the test waits on.
+ * The poll returns the given updates on its first pass and nothing after, so one receiver pass can end. Every
+ * `sendMessage` is recorded, and the answer's send is the event a test can wait on.
  */
-const recorder = (onAnswer: (text: string) => void) => {
+const recorder = (updates: readonly unknown[], onAnswer: (text: string) => void = () => {}) => {
   const seen: HttpRequest[] = [];
   let signalled: () => void = () => {};
   const answered = new Promise<void>((resolve) => {
@@ -71,23 +71,7 @@ const recorder = (onAnswer: (text: string) => void) => {
     seen.push(req);
     if (req.url.endsWith("/getUpdates")) {
       const polls = seen.filter((r) => r.url.endsWith("/getUpdates")).length;
-      if (polls > 1) return ok({ ok: true, result: [] });
-      return ok({
-        ok: true,
-        result: [
-          {
-            update_id: 500,
-            message: {
-              message_id: 77,
-              from: { id: OWNER, is_bot: false, username: "지브" },
-              chat: { id: CHAT, type: "supergroup" },
-              is_topic_message: true,
-              message_thread_id: TOPIC,
-              text: "빌드 다시 돌려봐",
-            },
-          },
-        ],
-      });
+      return ok({ ok: true, result: polls > 1 ? [] : [...updates] });
     }
     if (req.url.endsWith("/sendMessage")) {
       onAnswer(String((JSON.parse(String(req.body)) as { text?: string }).text ?? ""));
@@ -132,6 +116,13 @@ const paneRuntime = (sessionLog: string, delivered: string[]) => {
   } as unknown as ChosenRuntimes;
 };
 
+const telegramEnv = () => ({
+  DORI_TELEGRAM_TOKEN: "t",
+  DORI_TELEGRAM_OWNER_ID: String(OWNER),
+  DORI_TELEGRAM_GROUP_ID: String(CHAT),
+  DORI_TELEGRAM_TOPIC_ID: String(TOPIC),
+});
+
 const noRunner: Runner = async (): Promise<Ran> => ({ code: 0, out: "", err: "" });
 
 test("텔레그램: a polled message reaches the pane, and the answer lands in that chat's topic, once", () =>
@@ -139,13 +130,23 @@ test("텔레그램: a polled message reaches the pane, and the answer lands in t
     const sessionLog = paneSession(join(stateDir, "sessions"));
     const delivered: string[] = [];
     const sent: string[] = [];
-    const { http, sends } = recorder((text) => sent.push(text));
-    const env = {
-      DORI_TELEGRAM_TOKEN: "t",
-      DORI_TELEGRAM_OWNER_ID: String(OWNER),
-      DORI_TELEGRAM_GROUP_ID: String(CHAT),
-      DORI_TELEGRAM_TOPIC_ID: String(TOPIC),
-    };
+    const { http, sends } = recorder(
+      [
+        {
+          update_id: 500,
+          message: {
+            message_id: 77,
+            from: { id: OWNER, is_bot: false, username: "지브" },
+            chat: { id: CHAT, type: "supergroup" },
+            is_topic_message: true,
+            message_thread_id: TOPIC,
+            text: "빌드 다시 돌려봐",
+          },
+        },
+      ],
+      (text) => sent.push(text),
+    );
+    const env = telegramEnv();
     let settle: () => void = () => {};
     const finished = new Promise<void>((resolve) => {
       settle = resolve;
@@ -154,7 +155,12 @@ test("텔레그램: a polled message reaches the pane, and the answer lands in t
       {
         config: config(stateDir),
         http,
-        clock: { now: () => Date.now(), sleep: async () => {} },
+        clock: {
+          now: () => Date.now(),
+          sleep: async (ms) => {
+            await Bun.sleep(Math.min(ms, 5));
+          },
+        },
         run: noRunner,
         env,
         rts: paneRuntime(sessionLog, delivered),
