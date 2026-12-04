@@ -126,20 +126,28 @@ export const noRunner: Runner = async (): Promise<Ran> => ({ code: 0, out: "", e
 
 export const clock = { now: () => Date.now(), sleep: async (ms: number) => await Bun.sleep(Math.min(ms, 5)) };
 
+/** A test's own budget. A receiver that stalls without throwing would otherwise hang until Bun's default timeout. */
+export const TEST_TIMEOUT_MS = 10_000;
+
 /**
- * Resolves when the pane is handed its next prompt. A run does not settle on its own in these tests, so a test waits on
- * the event it means rather than on a timeout: a receiver that dies fails the test instead of passing it with empty lists.
+ * Resolves when the pane is handed a prompt, from the pane's own `deliver` callback rather than a poll: an event, so a
+ * receiver that stops without throwing fails the test on its timeout instead of hanging the file.
  */
-export const handOver = (delivered: string[]): Promise<string> => {
-  const seen = delivered.length;
-  return new Promise((resolve) => {
+export const handOver = (delivered: string[]): Promise<string> =>
+  new Promise((resolve, reject) => {
+    if (delivered.length > 0) return resolve(delivered[delivered.length - 1] as string);
+    const timer = setTimeout(
+      () => reject(new Error("timed out waiting for the pane to be handed a message")),
+      TEST_TIMEOUT_MS,
+    );
     const tick = (): void => {
-      if (delivered.length > seen) resolve(delivered[seen] as string);
-      else setTimeout(tick, 2);
+      if (delivered.length > 0) {
+        clearTimeout(timer);
+        resolve(delivered[delivered.length - 1] as string);
+      } else setTimeout(tick, 5);
     };
     tick();
   });
-};
 
 /** A run's own rejection fails the test: a receiver that cannot start must not read as "nothing happened". */
 export const crashFails = (): { finished: Promise<void>; settle: (e?: unknown) => void } => {
@@ -154,11 +162,16 @@ export const crashFails = (): { finished: Promise<void>; settle: (e?: unknown) =
 
 /** Resolves once the poll offset is saved past the first update: proof the receiver ran at all. */
 export const offsetSaved = (stateDir: string): Promise<void> =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("timed out waiting for the poll offset to be saved")),
+      TEST_TIMEOUT_MS,
+    );
     const tick = (): void => {
       try {
         // The store keeps a bare integer, not JSON.
         if (Number(readFileSync(join(stateDir, "telegram-offset"), "utf8").trim()) > 0) {
+          clearTimeout(timer);
           resolve();
           return;
         }
@@ -172,10 +185,30 @@ export const offsetSaved = (stateDir: string): Promise<void> =>
 
 /** Resolves on the first answer posted to the room. */
 export const posted = (sent: string[]): Promise<void> =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timed out waiting for the answer to be posted")), TEST_TIMEOUT_MS);
     const tick = (): void => {
-      if (sent.length > 0) resolve();
-      else setTimeout(tick, 2);
+      if (sent.length > 0) {
+        clearTimeout(timer);
+        resolve();
+      } else setTimeout(tick, 2);
     };
     tick();
   });
+
+/**
+ * A clock whose `now()` moves forward on every read, and whose `sleep` advances it by the full amount at once. `drain`
+ * compares `now()` against its budget, so this reaches the timeout branch in a few reads instead of twenty real minutes.
+ */
+export const advancingClock = (stepMs = 1_000) => {
+  let now = 0;
+  return {
+    now: () => {
+      now += stepMs;
+      return now;
+    },
+    sleep: async (ms: number) => {
+      now += ms;
+    },
+  };
+};
