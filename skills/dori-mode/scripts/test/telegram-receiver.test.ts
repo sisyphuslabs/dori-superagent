@@ -39,10 +39,12 @@ test("a real forum topic keeps its message_thread_id", async () => {
 
 test("an answer quoting $( is posted, only that sequence rewritten, and code spans kept", async () => {
   const { sent, channel } = channelRecorder();
-  await channel.post(
+  // Through postAnswer, which is the path production uses: it applies the channel's format before splitting, so a
+  // rewrite can never push a part past the limit.
+  await postAnswer(
+    channel,
     { platform: "telegram", room: "42", messageId: "1" },
     "실행은 $(whoami) 이고 `code` 는 그대로",
-    true,
   );
   expect(sent).toHaveLength(1);
   expect(String(sent[0]?.["text"])).toContain("$ (whoami)");

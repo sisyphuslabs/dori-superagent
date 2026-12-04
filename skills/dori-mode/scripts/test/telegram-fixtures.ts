@@ -3,7 +3,7 @@
  * and a poll that returns the given updates once. The real chat id, topic and owner are constants because the answer
  * must go back to that exact room.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -104,7 +104,9 @@ export const paneRuntime = (sessionLog: string, delivered: string[]) => {
       },
       deliver: async (_ref: unknown, text: string) => {
         delivered.push(text);
-        writeFileSync(sessionLog, assistant(ANSWER));
+        // Appended, as a real session log grows: overwriting would erase an earlier turn's lines and make any test that
+        // seeds the log meaningless.
+        appendFileSync(sessionLog, assistant(ANSWER));
         started = true;
         reads = 0;
         return { kind: "delivered" as const };

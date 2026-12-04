@@ -22,6 +22,8 @@ export const telegramChannel = (tg: Telegram): Channel => ({
   // Telegram's own limit for one message body is 4096 characters. Without a limit here the shared splitter would never
   // cut, and Telegram rejects an over-long body outright — the answer is lost.
   limit: MAX_TELEGRAM_CHARS,
+  // Applied before the body is split: rewriting a part afterwards could push it past 4096 and the send is rejected.
+  format: safeForTelegram,
   prompt: (m: RoomMessage, sessionPath: string) =>
     promptOf({
       where: roomWhere("텔레 수신", m, "채팅"),
@@ -41,7 +43,7 @@ export const telegramChannel = (tg: Telegram): Channel => ({
           // rejects the whole message, losing the answer; only a real forum topic (above General) carries its id.
           ...(t.thread === undefined || t.thread === "1" ? {} : { threadId: Number(t.thread) }),
         },
-        safeForTelegram(part),
+        part,
       ),
     ),
   ],

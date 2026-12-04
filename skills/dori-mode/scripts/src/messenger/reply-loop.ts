@@ -92,6 +92,10 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
   const pane = async (): Promise<SessionRef | undefined> =>
     (await resolveLeadRef(config, rts).catch(() => undefined))?.ref;
   let stopped = false;
+  // A message id is unique inside its room only. Keying by the bare id made two rooms that happen to share one collide:
+  // the second was dropped from pending, its answer counted as posted, and `owed` matched the wrong room.
+  const keyOf = (p: { readonly channel: string; readonly messageId: string }): string =>
+    `${p.channel}\u0000${p.messageId}`;
   const posted = new Set<string>();
 
   const enqueue = async (message: RoomMessage, sessionPath: string): Promise<boolean> => {
@@ -120,7 +124,7 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
     // lands while the pane is still working, or after it has gone idle, can be told apart from that one.
     const own = before === "idle" ? size : undefined;
     writePending(path, [
-      ...pending.filter((p) => p.messageId !== message.messageId),
+      ...pending.filter((p) => keyOf(p) !== keyOf({ channel: message.room, messageId: message.messageId })),
       { ...item, offset: size, ...(own === undefined ? {} : { ownFrom: own }) },
     ]);
     return true;
@@ -162,11 +166,11 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       }
       // The same answer is never posted twice for one message: a retry after a failed post, or a second pass over the
       // same entry, would put the same words in the room again.
-      if (posted.has(b.replyTo)) return true;
+      if (posted.has(keyOf({ channel: b.room, messageId: b.replyTo }))) return true;
       const others = b.items.map((i) => i.messageId).filter((id) => id !== b.replyTo);
       try {
         const ids = await postAnswer(channel, targetOf(channel, b.items[b.items.length - 1] as Pending), text);
-        for (const i of b.items) posted.add(i.messageId);
+        for (const i of b.items) posted.add(keyOf(i));
         note(
           stateDir,
           `posted ${ids.length} message(s) for ${b.replyTo}${others.length ? ` (with ${others.join(", ")})` : ""}`,

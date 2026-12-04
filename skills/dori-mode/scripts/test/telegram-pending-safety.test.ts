@@ -24,15 +24,20 @@ import {
   withState,
 } from "./telegram-fixtures.ts";
 
-test("a pending entry whose answer can no longer be read is dropped, never posted", () =>
+test("a pending entry pointing past the end of its log is dropped, never posted", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
-    // A crashed earlier run left a message waiting. Its offset is not inside anything this run wrote — the log is empty —
-    // so answering it would post whatever the pane happens to write last, a later message's answer, into the owner's chat.
+    // A crashed earlier run left an entry whose offset is beyond anything in the log: there is no answer to read there,
+    // and posting it would send whatever the pane happens to write last into the owner's chat. An entry whose pane simply
+    // has not written yet is a different shape and is kept (the next test).
+    writeFileSync(
+      sessionLog,
+      `${JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text: "답" }] } })}\n`,
+    );
     writeFileSync(
       join(stateDir, "telegram-reply-pending.json"),
       JSON.stringify([
-        { channel: CHAT, messageId: "999", sessionPath: sessionLog, offset: 0, author: "지브", text: "옛 메시지" },
+        { channel: CHAT, messageId: "999", sessionPath: sessionLog, offset: 9_999, author: "지브", text: "옛 메시지" },
       ]),
     );
     const delivered: string[] = [];
