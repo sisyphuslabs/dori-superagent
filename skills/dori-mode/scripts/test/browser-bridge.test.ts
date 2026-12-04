@@ -57,14 +57,17 @@ test("when a newer copy of the extension appears, the older one stops and what i
 test("a slow command is never handed out a second time, and a result from an older copy still counts", async () => {
   const b = makeBridge("TOKEN", "HAND");
   const copy = { ...EXT, "x-dori-hand-started": "100" };
-  const cmd = b.fetch(
-    req("/cmd", { method: "POST", headers: { "x-dori-token": "TOKEN" }, body: JSON.stringify({ op: "click" }) }),
-  );
-  const first = (await (await b.fetch(req("/poll", { headers: copy }))).json()) as { id: string };
+  const send = (op: string) =>
+    b.fetch(req("/cmd", { method: "POST", headers: { "x-dori-token": "TOKEN" }, body: JSON.stringify({ op }) }));
+  const click = send("click");
+  const first = (await (await b.fetch(req("/poll", { headers: copy }))).json()) as { id: string; op: string };
   const second = b.fetch(req("/poll", { headers: copy }));
-  await Bun.sleep(30);
-  await b.fetch(req("/result", { method: "POST", headers: EXT, body: JSON.stringify({ id: first.id, ok: true }) }));
-  expect(await (await cmd).json()).toEqual({ ok: true });
-  const late = await Promise.race([second.then(() => "polled"), Bun.sleep(50).then(() => "still waiting")]);
-  expect(late).toBe("still waiting");
+  const tabs = send("tabs");
+  const next = (await (await second).json()) as { id: string; op: string };
+  expect(first.op).toBe("click");
+  expect(next.op).toBe("tabs");
+  for (const id of [first.id, next.id])
+    await b.fetch(req("/result", { method: "POST", headers: EXT, body: JSON.stringify({ id, ok: true }) }));
+  expect(await (await click).json()).toEqual({ ok: true });
+  expect(await (await tabs).json()).toEqual({ ok: true });
 });
