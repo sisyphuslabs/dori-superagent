@@ -1,13 +1,17 @@
 /**
- * The telegram receiver's edge cases, each pinned to a failure a review found: a media-only message must tell the lane
- * what arrived (an empty body makes it read a log that never had it), an edit must not be answered again, and a pending
- * entry left by a crashed earlier run must be cleared so this run never posts the previous answer into the room.
+ * The telegram channel's own rules and the receiver's edge cases, each pinned to a failure a review found: a plain
+ * group must not carry `message_thread_id` (Telegram rejects it, losing the answer), a forum topic keeps it, an
+ * answer quoting `$(` must still post, a media-only message must say what arrived, an edit is never answered
+ * twice, and a pending entry from a crashed earlier run is cleared.
  */
 import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runTelegramInbound } from "../src/cli-telegram.ts";
+import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
+import { Telegram } from "../src/messenger/telegram.ts";
+import { telegramChannel } from "../src/messenger/telegram-channel.ts";
 import {
   CHAT,
   clock,
@@ -21,6 +25,18 @@ import {
   TOPIC,
   withState,
 } from "./telegram-fixtures.ts";
+
+/** A client that only records what a channel posts, for the channel's own rules. */
+const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
+
+const channelRecorder = () => {
+  const sent: Record<string, unknown>[] = [];
+  const http: Http = async (req: HttpRequest) => {
+    sent.push(JSON.parse(String(req.body)) as Record<string, unknown>);
+    return ok({ ok: true, result: { message_id: 1 } });
+  };
+  return { sent, channel: telegramChannel(new Telegram(http, { now: () => 0, sleep: async () => {} }, "t")) };
+};
 
 test("a media-only message tells the lane what arrived instead of an empty body", () =>
   withState(async (stateDir) => {
@@ -172,3 +188,25 @@ test("a pending entry left by an earlier run is cleared, so this run never answe
     expect(delivered[0]).toContain("msg=100");
     expect(JSON.parse(readFileSync(join(stateDir, "telegram-reply-pending.json"), "utf8"))).toEqual([]);
   }));
+
+test("a plain group message carries no message_thread_id: General is not a thread there", async () => {
+  const { sent, channel } = channelRecorder();
+  // telegram-inbound stamps `thread = 1` on General and on every non-forum group.
+  await channel.post({ platform: "telegram", room: "-100123", messageId: "1", thread: "1" }, "답", true);
+  expect(sent[0]).not.toHaveProperty("message_thread_id");
+  expect(sent[0]).toMatchObject({ chat_id: -100123, text: "답" });
+});
+
+test("a real forum topic keeps its message_thread_id", async () => {
+  const { sent, channel } = channelRecorder();
+  await channel.post({ platform: "telegram", room: "-100123", messageId: "1", thread: "12" }, "답", true);
+  expect(sent[0]).toMatchObject({ chat_id: -100123, message_thread_id: 12 });
+});
+
+test("an answer quoting $( is posted, with the look-alike that keeps it readable", async () => {
+  const { sent, channel } = channelRecorder();
+  await channel.post({ platform: "telegram", room: "42", messageId: "1" }, "실행은 $(whoami) 로 확인", true);
+  expect(sent).toHaveLength(1);
+  expect(String(sent[0]?.["text"])).toContain("$ (whoami)");
+  expect(String(sent[0]?.["text"])).not.toContain("$(");
+});
