@@ -199,27 +199,6 @@ export type WebDeps = {
 /** A captcha's wait: the owner is asked and the task goes on once the page shows none (true), or gives up (false). */
 export type WaitCaptcha = (url: string, stillUp: () => Promise<boolean>) => Promise<boolean>;
 
-/**
- * The task's tab as the next question shows it. A captcha is never solved by 맥손: the owner solves it in that tab
- * and presses 풀었어 (지브 결정 2026-12-03); unsolved, the task stops.
- */
-export type TabSeen = { readonly page?: WebPage; readonly stop?: string };
-export const tabPage = async (
-  b: Browser | undefined,
-  tab: number | undefined,
-  wait: WaitCaptcha | undefined,
-  history: { act: string; result: string }[],
-): Promise<TabSeen> => {
-  if (!b || tab === undefined) return {};
-  const page = await readPage(b, tab);
-  if (!page?.captcha) return page ? { page } : {};
-  const gone = wait && (await wait(page.url, async () => Boolean((await readPage(b, tab))?.captcha)));
-  if (!gone) return { stop: `캡챠가 떠서 멈췄어요 (${page.url})` };
-  history.push({ act: "캡챠", result: "지브가 풀었어요" });
-  const after = await readPage(b, tab);
-  return after ? { page: after } : {};
-};
-
 /** After 진행: the held press, found again by its label on the same page (refs change with every reading). */
 export const pressAgain = async (b: Browser, w: WebPress): Promise<{ ok: boolean; note: string }> => {
   const page = await readPage(b, w.tabId);

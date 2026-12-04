@@ -105,3 +105,29 @@ test("a 'done' about a website whose page was never read is refused, not reporte
   expect(r.text).not.toContain("예전에 본 제목");
   expect(r.history.some((h) => h.act === "(끝이라고 함)")).toBe(true);
 });
+
+test("a head giving up over a captcha the page check missed still asks the owner in 도리방, and goes on once solved", async () => {
+  const d = deps([
+    PLAN,
+    '{"do":"web","op":"open","url":"https://news.example"}',
+    '{"do":"fail","reason":"보안을 위해 추가 확인 캡차가 떠서 못 해요"}',
+    '{"do":"done","answer":"첫 기사를 열었어요"}',
+  ]);
+  const asked: string[] = [];
+  let solved = false;
+  const r = await runGoal(engine(), "뉴스 열어", {
+    ...d,
+    browser: async (c) =>
+      c.op === "open"
+        ? { ok: true, data: { tabId: 5 } }
+        : { ok: true, data: { ...webPage(), text: solved ? "풀린 뒤" : "보안을 위해 추가 확인" } },
+    waitCaptcha: async (url, same) => {
+      asked.push(url);
+      solved = true;
+      return !(await same());
+    },
+  });
+  expect(asked).toEqual(["https://news.example/"]);
+  expect(r.ok).toBe(true);
+  expect(r.history.some((h) => h.act === "캡챠")).toBe(true);
+});

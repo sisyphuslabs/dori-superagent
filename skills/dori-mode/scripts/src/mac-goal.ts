@@ -22,8 +22,8 @@ import { doAct, menuView } from "./mac-acts.ts";
 import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
-import { doWeb, NO_PAGE, tabPage, webTurn, webView } from "./mac-web.ts";
-import type { TabSeen, WebDeps, WebResult } from "./mac-web.ts";
+import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
+import { doWeb, NO_PAGE, type WebDeps, type WebResult, webTurn, webView } from "./mac-web.ts";
 
 export type GoalDeps = RunOpts &
   WebDeps & {
@@ -187,8 +187,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     if (w && !menus.has(w.app)) menus.set(w.app, await menuView(e, w.id).catch(() => ""));
     const seen: TabSeen = onWeb ? await tabPage(d.browser, tab, d.waitCaptcha, history) : {};
     if (seen.stop) return finish(false, seen.stop);
-    const { page } = seen;
-    pageRead ||= Boolean(page);
+    pageRead ||= Boolean(seen.page);
     const q = prompt(
       goal,
       [...new Set(wins.map((x) => x.app))],
@@ -199,7 +198,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       history,
       w ? [w.title, ...titles.filter((t) => t !== w.title)] : [],
       w ? (d.tips?.(w.app) ?? []) : [],
-      onWeb ? (page ? webView(page) : "(페이지를 아직 못 읽었어요)") : undefined,
+      onWeb ? (seen.page ? webView(seen.page) : "(페이지를 아직 못 읽었어요)") : undefined,
     );
     const thought = await d.think(tier, q);
     const dec = "text" in thought ? parseDecision(thought.text) : undefined;
@@ -220,6 +219,9 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
     if (act.do === "fail") {
       // DeepSeek giving up hands the task to Sonnet at once; Sonnet giving up ends it.
       history.push({ act: actLine(act) + look, result: "모델이 포기" });
+      const captcha = onWeb ? await askCaptcha(d, tab, seen.page, act.reason, history) : undefined;
+      if (captcha === "stop") return finish(false, act.reason);
+      if (captcha) continue;
       if (tier === "sonnet") return finish(false, act.reason);
       fails = DEEPSEEK_FAILS - 1;
       failed();
@@ -230,7 +232,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       title = act.do === "look" ? act.window : undefined;
     if (!web) app = act.app;
     const r: WebResult = web
-      ? await doWeb(act, { browser: d.browser, tab, page, hold: d.hold, stopped: d.stopped, login: d.login })
+      ? await doWeb(act, { browser: d.browser, tab, page: seen.page, hold: d.hold, stopped: d.stopped, login: d.login })
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
     onWeb = web && tab !== undefined;
