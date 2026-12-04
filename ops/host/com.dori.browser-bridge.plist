@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/Users/jib</string>
+		<key>PATH</key>
+		<string>/Users/jib/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/jib/.local/bin</string>
+	</dict>
+	<key>Label</key>
+	<string>com.dori.browser-bridge</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/jib/.local/bin/dori-skill</string>
+		<string>browser</string>
+		<string>serve</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardErrorPath</key>
+	<string>/Users/jib/.dori-superagent/logs/browser-bridge.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/jib/.dori-superagent/logs/browser-bridge.log</string>
+</dict>
+</plist>
