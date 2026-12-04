@@ -12,7 +12,7 @@ import { findWindow, type MacTask, type Win } from "./mac.ts";
 import { enginePath, openEngine } from "./mac-engine.ts";
 import { type GoalResult, runGoal } from "./mac-goal.ts";
 import { sendCmd } from "./browser-bridge.ts";
-import { frontBundle, loginFront, safariToFront } from "./mac-login.ts";
+import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.ts";
 import type { Browser } from "./mac-web.ts";
 import { hidIdleMs, isStopped, macConfig, macDir, submit, waitCaptcha } from "./mac-jobs.ts";
 import { waitPassword } from "./mac-password.ts";
@@ -164,7 +164,13 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       browser,
       waitCaptcha: (url, stillUp) => waitCaptcha(config, url, stillUp),
       login: async (tabId) => {
-        const r = await loginFront(engine, tabId, { ...base, browser, activate: safariToFront, frontApp: frontBundle });
+        const r = await loginFront(engine, tabId, {
+          ...base,
+          browser,
+          activate: safariToFront,
+          frontApp: frontBundle,
+          click: handClick,
+        });
         front ??= r.front;
         return r;
       },

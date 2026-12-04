@@ -47,8 +47,8 @@ export const WEB_HELP: readonly string[] = [
   '"do":"web","op":"click","ref":"e12"           press a link or button of the page by its ref',
   '"do":"web","op":"type","ref":"e3","text":"..."  type into a field of the page; add "submit":true only for a search box',
   '"do":"web","op":"scroll"   /   "do":"web","op":"back"',
-  '"do":"web","op":"login"   a login form on the page: Safari opens the owner\'s Apple Passwords list for him to press his',
-  "   account; the task ends there and he is told. Never type a password.",
+  '"do":"web","op":"login"   a login form on the page: fills it from the owner\'s Apple Passwords (Safari comes to the',
+  "   front for that moment); then press the page's login button. Never type a password.",
 ];
 
 /** A web address the model gave, made whole ("news.hada.io" -> "https://news.hada.io"); only http and https, or a
@@ -129,7 +129,7 @@ export type WebCtx = {
   readonly hold: (task: MacTask) => Promise<void>;
   readonly stopped: () => boolean;
   /** A login with the owner's Apple Passwords on that tab (mac-login.ts). */
-  readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string }>) | undefined;
+  readonly login?: ((tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>) | undefined;
 };
 /** What a web action came to, like an app action's (mac-acts.ts), plus the tab a web open made. */
 export type WebResult = ActResult & { readonly tab?: number };
@@ -152,8 +152,8 @@ export const doWeb = async (act: WebAct, ctx: WebCtx): Promise<WebResult> => {
     if (!c.page?.login) return { ok: false, result: "이 페이지엔 로그인 칸이 없어요" };
     if (!c.login) return { ok: false, result: "로그인 도구가 연결돼 있지 않아요" };
     // The list is up in Safari for the owner to press; the task stops here and says so (mac-login.ts).
-    const r = await c.login(tabId);
-    return r.ok ? { ok: false, result: "", end: { text: r.result, held: false } } : r;
+    const { picked, ...r } = await c.login(tabId);
+    return r.ok && !picked ? { ok: false, result: "", end: { text: r.result, held: false } } : r;
   }
   if (act.op === "go" || act.op === "scroll" || act.op === "back") {
     const r = await c.browser({ op: act.op, args: { tabId, ...(act.url ? { url: act.url } : {}) } });
@@ -193,7 +193,7 @@ export type WebDeps = {
   readonly browser?: Browser;
   /** The wait on a captcha on the task's page, and a login there with the owner's Apple Passwords (mac-login.ts). */
   readonly waitCaptcha?: WaitCaptcha;
-  readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string }>;
+  readonly login?: (tabId: number) => Promise<{ ok: boolean; result: string; picked?: true }>;
 };
 
 /** A captcha's wait: the owner is asked and the task goes on once the page shows none (true), or gives up (false). */

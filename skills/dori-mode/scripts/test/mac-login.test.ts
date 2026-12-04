@@ -119,3 +119,54 @@ test("the accounts are read from Safari's AutoFill list; the empty row and 다�
   expect(accountsIn(list)).toEqual([{ ref: "e132", name: "lsh5854", site: "nid.naver.com" }]);
   expect(accountsIn('- table "설치된 항목" [ref=e1]\n  - cell [ref=e2]\n    - statictext [ref=e3]: "a"')).toEqual([]);
 });
+
+test("the site's one account is clicked once on the list's first row, and the task goes on with the page", async () => {
+  const clicks: [number, number][] = [];
+  let listUp = true;
+  const list = [
+    "- scrollarea [ref=e1] app=Safari (focused)",
+    '  - table "2개의 결과 자동 완성" [ref=e2]',
+    "    - row [ref=e3]",
+    "      - cell [ref=e4] (focused)",
+    '        - statictext [ref=e5]: "lsh5854"',
+    '        - statictext [ref=e6]: "nid.naver.com"',
+  ].join("\n");
+  const engine: Engine = {
+    call: async (method: string, params: Record<string, unknown> = {}): Promise<Reply> => {
+      if (method === "windows")
+        return {
+          result: [
+            { id: "2", app: "Safari", title: "로그인", focused: true },
+            ...(listUp ? [{ id: "9", app: "Safari", title: "", focused: true }] : []),
+          ],
+        };
+      if (method === "ax.snapshot") return { result: { text: params["target"] === "9" ? list : "" } };
+      if (method === "ax.query") return { result: [{ x: 100, y: 200, width: 130, height: 42 }] };
+      return { result: {} };
+    },
+    close: async () => undefined,
+  };
+  const r = await loginFront(engine, 7, {
+    browser: async () => ({ ok: true }),
+    sleep: async () => undefined,
+    stopped: () => false,
+    ownerIdleMs: () => 120_000,
+    waitMs: 1,
+    maxWaits: 1,
+    activate: async () => undefined,
+    frontApp: async () => "com.aside.app",
+    click: async (x, y) => {
+      clicks.push([x, y]);
+      listUp = false;
+    },
+  });
+  expect(clicks).toEqual([[165, 221]]);
+  expect(r.picked).toBe(true);
+  expect(r.front).toBe("com.aside.app");
+  const base = { browser: async () => ({ ok: true }), hold: async () => undefined, stopped: () => false, tab: 7 };
+  const goesOn = await doWeb(
+    { do: "web", op: "login" },
+    { ...base, page: loginPage, login: async () => ({ ok: true, result: "채웠어요", picked: true as const }) },
+  );
+  expect(goesOn).toEqual({ ok: true, result: "채웠어요" });
+});

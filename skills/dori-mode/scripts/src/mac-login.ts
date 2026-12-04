@@ -23,12 +23,16 @@ export type LoginDeps = {
   readonly activate: () => Promise<void>;
   /** The front app's bundle id; the engine's focused flag missed it (2026-12-04). */
   readonly frontApp: () => Promise<string | undefined>;
+  /** One real left click at a point, the pointer put back after (지브 허락 2026-12-04, only for the account row). */
+  readonly click?: (x: number, y: number) => Promise<void>;
 };
 /** `front`: the bundle id of the app that was in front, to bring back when the task ends. */
 export type LoginResult = {
   readonly ok: boolean;
   readonly result: string;
   readonly front?: string;
+  /** The account was picked and the fields are filled: the task goes on with the page. */
+  readonly picked?: true;
 };
 
 export const PASSWORDS_MENU = ["편집", "자동 완성", "암호…"] as const;
@@ -74,7 +78,8 @@ export const frontBundle = async (): Promise<string | undefined> => {
 };
 
 /** What the owner is asked to press in the list: the site's one account, or which of several is his to say. */
-const pick = async (e: Engine, lists: readonly Win[]): Promise<{ ok: boolean; result: string }> => {
+type Cell = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+const pick = async (e: Engine, lists: readonly Win[], d: LoginDeps): Promise<Omit<LoginResult, "front">> => {
   for (const w of lists) {
     const snap = (
       (await e.call("ax.snapshot", { target: w.id, opts: { all: true, maxNodes: 300 } })).result as
@@ -89,11 +94,35 @@ const pick = async (e: Engine, lists: readonly Win[]): Promise<{ ok: boolean; re
       };
     const [one] = accounts;
     if (!one) continue;
-    // Safari's list takes no pick from another program: AXPress, AXConfirm, AXPick and a Return sent through System
-    // Events all left the fields empty (2026-12-04, nid.naver.com). The owner presses his account once.
-    return { ok: true, result: forOwner(one) };
+    // Safari's list takes no AX pick: AXPress, AXConfirm, AXPick and a Return through System Events all left the
+    // fields empty; a real click on the row filled them (2026-12-04, nid.naver.com). The click is made only on the
+    // list's first row when that row is the site's one account and the owner is not using the Mac; else he presses.
+    const cells =
+      ((await e.call("ax.query", { target: w.id, query: { role: "cell" } })).result as Cell[] | undefined) ?? [];
+    const first = snap && /- cell \[ref=(e\d+)\]/.exec(snap)?.[1] === one.ref ? cells[0] : undefined;
+    if (!first || !d.click || d.ownerIdleMs() < OWNER_IDLE_MS) return { ok: true, result: forOwner(one) };
+    await d.click(first.x + first.width / 2, first.y + first.height / 2);
+    await d.sleep(800);
+    const still = ((await e.call("windows")).result as Win[] | undefined)?.some((x) => x.id === w.id);
+    return still
+      ? { ok: true, result: forOwner(one) }
+      : {
+          ok: true,
+          picked: true,
+          result: `암호 앱의 ${one.name}(${one.site})로 칸을 채웠어요. 이제 페이지의 로그인 버튼을 누르세요`,
+        };
   }
   return { ok: true, result: OPENED };
+};
+
+/** The real click helper, built once from ops/host/hand-click.swift. */
+export const handClick = async (x: number, y: number): Promise<void> => {
+  const bin = `${process.env["HOME"]}/.dori-superagent/bin/hand-click`;
+  if (!(await Bun.file(bin).exists()))
+    await run(["swiftc", "-O", `${import.meta.dir}/../../../../ops/host/hand-click.swift`, "-o", bin], {
+      timeoutMs: 180_000,
+    });
+  await run([bin, String(Math.round(x)), String(Math.round(y))], { timeoutMs: 10_000 });
 };
 
 export const loginFront = async (e: Engine, tabId: number, d: LoginDeps): Promise<LoginResult> => {
@@ -116,8 +145,8 @@ export const loginFront = async (e: Engine, tabId: number, d: LoginDeps): Promis
   // Focusing the field can bring Safari's list up by itself, and the key button then closes it again (2026-12-04):
   // a list already up is used first, and after a press every Safari window is looked in, not only new ones.
   const safariWins = async (): Promise<Win[]> => (await windows()).filter((x) => x.app === "Safari");
-  const up = await pick(e, await safariWins());
-  if (up.result !== OPENED) return up.ok ? up : { ...up, ...back };
+  const up = await pick(e, await safariWins(), d);
+  if (up.result !== OPENED) return up.ok && !up.picked ? up : { ...up, ...back };
   for (const w of await safariWins()) {
     const snap = (
       (await e.call("ax.snapshot", { target: w.id, opts: { all: true, maxNodes: 800 } })).result as
@@ -131,8 +160,8 @@ export const loginFront = async (e: Engine, tabId: number, d: LoginDeps): Promis
     // The list window can take a few seconds to come up.
     for (let i = 0; ; i++) {
       await d.sleep(600);
-      const got = await pick(e, await safariWins());
-      if (got.result !== OPENED || i >= 5) return got.ok ? got : { ...got, ...back };
+      const got = await pick(e, await safariWins(), d);
+      if (got.result !== OPENED || i >= 5) return got.ok && !got.picked ? got : { ...got, ...back };
     }
   }
   const safari = (await windows()).find((w) => w.app === "Safari" && w.focused);
