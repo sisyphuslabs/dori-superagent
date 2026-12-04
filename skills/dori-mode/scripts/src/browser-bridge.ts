@@ -13,9 +13,6 @@ import type { DoriConfig } from "./config.ts";
 export const BRIDGE_PORT = 47613;
 const POLL_MS = 25_000;
 export const CMD_MS = 45_000;
-/** A handed command with no result by then goes back to the queue for the next poll (a removed copy of the extension
- * can stay loaded in Safari until it restarts and take a command it never answers, 2026-12-03). */
-const REHAND_MS = 6_000;
 
 export type BrowserOp =
   | "tabs"
@@ -54,27 +51,37 @@ type Pending = { readonly id: string; readonly cmd: BrowserCmd; readonly done: (
 /** The queue in the middle: commands wait for a poll, results wake the command that asked. */
 export const makeBridge = (token: string, handToken: string, now = () => Date.now()) => {
   const queue: Pending[] = [];
-  const waiting = new Map<string, Pending>();
-  const pollers: ((p: Pending | undefined) => void)[] = [];
+  /** Handed commands by id, with the copy of the extension that took each. */
+  const waiting = new Map<string, { readonly p: Pending; readonly by: number }>();
+  /** Open polls, with the copy that made each; `null` tells an older copy to stop. */
+  const pollers: { readonly started: number; readonly take: (p: Pending | null | undefined) => void }[] = [];
   let lastPoll = 0;
   /**
-   * When the newest copy of the extension started: Safari can keep an older copy running after a rebuild, and two
-   * copies answering in turn see different tab ids ("Tab not found", 2026-12-04). An older copy is told 410 and stops.
+   * When the newest copy of the extension started. Safari can keep an older copy running after a rebuild: two copies
+   * see different tab ids ("Tab not found"), and an older one can take a command and never answer it (2026-12-03/04).
+   * So commands go to the newest copy only; when a newer one appears, the older copies' open polls are told 410 (they
+   * stop) and the commands they hold go to the newer one. A command is never handed out twice otherwise: a click
+   * that is only slow must not land twice.
    */
   let newest = 0;
-  const handed = (p: Pending): void => {
-    waiting.set(p.id, p);
-    setTimeout(() => {
-      if (!waiting.delete(p.id)) return;
-      give(p);
-    }, REHAND_MS);
-  };
   const give = (p: Pending): void => {
     const poller = pollers.shift();
     if (poller) {
-      handed(p);
-      poller(p);
+      waiting.set(p.id, { p, by: poller.started });
+      poller.take(p);
     } else queue.push(p);
+  };
+  const newer = (started: number): void => {
+    newest = started;
+    for (const old of pollers.filter((x) => x.started < started)) {
+      pollers.splice(pollers.indexOf(old), 1);
+      old.take(null);
+    }
+    for (const [id, w] of waiting)
+      if (w.by < started) {
+        waiting.delete(id);
+        queue.unshift(w.p);
+      }
   };
   const fetch = async (req: Request): Promise<Response> => {
     const path = new URL(req.url).pathname;
@@ -98,12 +105,10 @@ export const makeBridge = (token: string, handToken: string, now = () => Date.no
     if (path === "/poll" || path === "/result") {
       if (!fromHand(req, handToken)) return json({ error: "extension only" }, 403);
       const started = Number(req.headers.get("x-dori-hand-started") ?? 0);
-      if (started < newest) return json({ error: "a newer copy of 도리 손 is running" }, 410);
-      newest = started;
-      lastPoll = now();
+      // A result is taken from any copy: what it did in Safari is done, and must not be done again by another.
       if (path === "/result") {
         const r = (await req.json()) as BrowserResult & { id?: string };
-        const p = r.id ? waiting.get(r.id) : undefined;
+        const p = r.id ? waiting.get(r.id)?.p : undefined;
         if (p) {
           waiting.delete(p.id);
           p.done({
@@ -114,22 +119,27 @@ export const makeBridge = (token: string, handToken: string, now = () => Date.no
         }
         return json({ ok: true });
       }
+      if (started < newest) return json({ error: "a newer copy of 도리 손 is running" }, 410);
+      if (started > newest) newer(started);
+      lastPoll = now();
       const next = queue.shift();
       if (next) {
-        handed(next);
+        waiting.set(next.id, { p: next, by: started });
         return json({ id: next.id, op: next.cmd.op, args: next.cmd.args ?? {} });
       }
       // A poll from a reloaded or switched-off extension is gone; it must not take a command with it.
-      const p = await new Promise<Pending | undefined>((resolve) => {
+      const p = await new Promise<Pending | null | undefined>((resolve) => {
+        const me = { started, take: resolve };
         const drop = () => {
-          const i = pollers.indexOf(resolve);
+          const i = pollers.indexOf(me);
           if (i >= 0) pollers.splice(i, 1);
           resolve(undefined);
         };
-        pollers.push(resolve);
+        pollers.push(me);
         setTimeout(drop, POLL_MS);
         req.signal.addEventListener("abort", drop);
       });
+      if (p === null) return json({ error: "a newer copy of 도리 손 is running" }, 410);
       return p
         ? json({ id: p.id, op: p.cmd.op, args: p.cmd.args ?? {} })
         : new Response(null, { status: 204, headers: cors });

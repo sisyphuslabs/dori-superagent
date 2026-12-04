@@ -27,7 +27,38 @@ const loaded = (tabId, ms) =>
     setTimeout(done, ms);
   });
 
-const inPage = async (args, msg) => browser.tabs.sendMessage((await tabOf(args)).id, msg);
+// The page side can be missing (a page opened before this copy started) or hang; a hung message used to stop the whole
+// loop (2026-12-04). It is waited on for 8 s, then the page script is put in again and asked once more.
+const PAGE_MS = 8000;
+const ask = (tabId, msg) =>
+  Promise.race([
+    browser.tabs.sendMessage(tabId, msg),
+    sleep(PAGE_MS).then(() => {
+      throw new Error("the page did not answer");
+    }),
+  ]);
+const fromPage = (r) => {
+  if (r && r.pageError) throw new Error(r.pageError);
+  return r;
+};
+// A site 도리 손 may not touch gets no page script, and putting one in waits on Safari's permission banner forever
+// (2026-12-04, after Safari reset 'all websites' to a few sites): it is said at once instead.
+const allowed = async (tab) => {
+  if (!tab.url || !/^https?:/.test(tab.url)) return false;
+  const origin = `${new URL(tab.url).origin}/*`;
+  return browser.permissions.contains({ origins: [origin] }).catch(() => true);
+};
+const inPage = async (args, msg) => {
+  const tab = await tabOf(args);
+  if (!(await allowed(tab)))
+    throw new Error(
+      "도리 손이 이 사이트에 들어갈 권한이 없어요 (사파리 설정 > 확장 프로그램 > 도리 손 > 다른 웹사이트: 허용)",
+    );
+  const first = await ask(tab.id, msg).catch(() => undefined);
+  if (first !== undefined) return fromPage(first);
+  await Promise.race([browser.tabs.executeScript(tab.id, { file: "content.js" }), sleep(PAGE_MS)]);
+  return fromPage(await ask(tab.id, msg));
+};
 
 const ops = {
   tabs: async () =>

@@ -69,7 +69,8 @@
     }
     return { typed: true };
   };
-  browser.runtime.onMessage.addListener(async (m) => {
+  // An error goes back as { pageError } rather than a throw: Safari loses a thrown error on the way back (2026-12-04).
+  const handle = async (m) => {
     if (m.op === "snapshot") return snapshot();
     if (m.op === "text") return { url: location.href, text: (document.body?.innerText || "").slice(0, m.max || 8000) };
     if (m.op === "click") {
@@ -100,5 +101,6 @@
       return { back: true };
     }
     throw new Error(`unknown op ${m.op}`);
-  });
+  };
+  browser.runtime.onMessage.addListener((m) => handle(m).catch((e) => ({ pageError: String((e && e.message) || e) })));
 })();
