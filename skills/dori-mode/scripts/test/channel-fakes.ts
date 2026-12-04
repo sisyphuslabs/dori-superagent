@@ -47,6 +47,8 @@ export const laneRuntime = (sessionLog: string, delivered: string[]) => {
         delivered.push(text);
         appendFileSync(sessionLog, assistant(ANSWER));
         started = true;
+        // Each prompt starts a new turn: the pane is working again for the next few reads.
+        reads = 0;
         return { kind: "delivered" };
       },
       read: async () => "",

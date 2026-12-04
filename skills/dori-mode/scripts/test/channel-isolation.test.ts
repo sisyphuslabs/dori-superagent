@@ -23,7 +23,7 @@ const discordLoop = (http: Http, stateDir: string, sessionLog: string, delivered
     pollMs: 5,
   });
 
-test("an answer is never posted twice for one message, even when the loop passes over it again", () =>
+test("one message gets one answer, posted once as a reply to the message that asked", () =>
   withState(async (stateDir) => {
     const sessionLog = sessionLogIn(stateDir);
     const delivered: string[] = [];
@@ -44,6 +44,31 @@ test("an answer is never posted twice for one message, even when the loop passes
       message_id: "10",
       fail_if_not_exists: false,
     });
+  }));
+
+test("a message handed over a second time after its answer was posted is not posted again", () =>
+  withState(async (stateDir) => {
+    const sessionLog = sessionLogIn(stateDir);
+    const delivered: string[] = [];
+    const { http, posting, posts } = recorder();
+    const loop = discordLoop(http, stateDir, sessionLog, delivered);
+    const message = {
+      platform: "discord" as const,
+      room: "c1",
+      messageId: "10",
+      author: "지브",
+      text: "빌드 다시 돌려봐",
+    };
+    try {
+      expect(await loop.enqueue(message, sessionLog)).toBe(true);
+      await Promise.race([posting, Bun.sleep(5_000)]);
+      // The same message arrives again (a retried gateway event, a second gateway connection): one answer, one post.
+      expect(await loop.enqueue(message, sessionLog)).toBe(true);
+      await Bun.sleep(300);
+    } finally {
+      loop.stop();
+    }
+    expect(posts()).toHaveLength(1);
   }));
 
 test("a message for one messenger is never posted by another messenger's loop", () =>
