@@ -10,6 +10,11 @@ import type { MergeOutcome } from "./telemetry.ts";
 
 export type PrRef = { repo: string; number: number; id: string };
 
+/** A receipt keeps the reviewer's first findings and its last lines; the verdict line lives at the end. */
+export const RECEIPT_SUMMARY_MAX = 8_000;
+const RECEIPT_SUMMARY_HEAD = 5_000;
+const RECEIPT_SUMMARY_TAIL = 2_500;
+
 export function parsePr(s: string): PrRef {
   const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(s);
   if (!m) throw new Refusal(`PR must look like owner/repo#123, got ${s}`);
@@ -65,13 +70,19 @@ export async function review(
       throw new Error(`${reason}; no receipt written; reviewer output saved to ${diagnostic}`);
     }
     const verdict = scan.verdict;
+    // Keep both ends: findings come first, so a tail-only cut silently drops the highest-severity ones.
+    const reviewText = res.stdout.trim();
+    const receiptSummary =
+      reviewText.length <= RECEIPT_SUMMARY_MAX
+        ? reviewText
+        : `${reviewText.slice(0, RECEIPT_SUMMARY_HEAD)}\n[... ${reviewText.length - RECEIPT_SUMMARY_HEAD - RECEIPT_SUMMARY_TAIL} chars elided ...]\n${reviewText.slice(-RECEIPT_SUMMARY_TAIL)}`;
     d.store.saveReceipt({
       pr: pr.id,
       sha,
       verdict,
       model: hook ? "hook" : (model ?? "default"),
       at: d.now(),
-      summary: res.stdout.trim().slice(-4000),
+      summary: receiptSummary,
     });
     d.usage.record({ name: "dori.review_completed", verdict });
     return { verdict, sha };

@@ -185,4 +185,20 @@ describe("review + merge gate", () => {
     expect((await review(deps, "o/r#74")).verdict).toBe("CLEAR");
     expect(await mergeGate(deps, "o/r#74", { dryRun: true })).toBe(`MERGE_OK o/r#74 head=${head} (dry run)`);
   });
+
+  test("a long review keeps the findings at its head as well as the verdict at its tail", async () => {
+    const { w, d } = setup();
+    gh(w, []);
+    // Real reviewers print findings first and the verdict last; a tail-only cut drops the findings entirely.
+    const findings = "MEDIUM src/a.ts:1 the first finding, which matters most\n";
+    w.reviewer = () => ({
+      code: 0,
+      stdout: `${findings}${"filler line\n".repeat(1_500)}VERDICT: BLOCK`,
+    });
+    expect((await review(d, "o/r#75")).verdict).toBe("BLOCK");
+    const summary = d.store.receipt("o/r#75", head)!.summary;
+    expect(summary).toContain("the first finding, which matters most");
+    expect(summary).toContain("VERDICT: BLOCK");
+    expect(summary).toContain("chars elided");
+  });
 });
