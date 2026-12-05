@@ -97,6 +97,8 @@ test("missing users:read warns once and still routes other agents while dropping
   const got = await pollSlackInbound(slack, ledger, identity);
 
   expect(warned).toEqual([expect.stringContaining("users:read")]);
+  // Another agent's post is still polled so it reaches the room's log, but it is marked as a bot's: the receiver hands
+  // only the owner's own words to the pane, or two bots answer each other forever (2026-12-05).
   expect(got).toEqual([
     {
       source: "own-thread",
@@ -105,6 +107,7 @@ test("missing users:read warns once and still routes other agents while dropping
       ts: "2002.1",
       user: "U_AGENT",
       text: "agent reply",
+      bot: true,
     },
   ]);
 });

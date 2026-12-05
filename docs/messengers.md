@@ -8,7 +8,7 @@
 |---|---|---|
 | 디스코드 | `dori inbound discord` — 게이트웨이 소켓 + 백필 (`messenger/discord-inbound.ts`) | `com.dori.superagent-discord` |
 | 텔레그램 | `dori inbound telegram` — `getUpdates` 폴링 (`cli-telegram.ts` → `messenger/telegram-inbound.ts`) | 같은 프로세스 안에서 함께 돈다 |
-| 슬랙 | `dori inbound slack` — 스레드/멘션 폴링 (`messenger/slack-inbound.ts`) | 같은 프로세스 안에서 함께 돈다 |
+| 슬랙 | `dori inbound slack` — 스레드/멘션 폴링 (`cli-slack.ts` → `messenger/slack-inbound.ts`) | 같은 프로세스 안에서 함께 돈다 |
 | 도리톡 | `~/.dori-superagent/doritalk/mac-bridge.ts` — 허브 `/state` 폴링 | `com.dori.doritalk-mac` |
 
 수신 쪽은 그대로 둔다. 소켓·폴링·오프셋·재연결은 메신저마다 다르고, 다른 것과 섞으면 한쪽 장애가 다른 쪽을 멈춘다.
@@ -40,7 +40,7 @@ type Channel = {
 };
 ```
 
-`startReplyLoop({ channel, stateName, stateDir, config, rts })` 에 넘기면 나머지는 같다. 지금 이 구조로 도는 것은 둘이다 — 디스코드(`discord-channel.ts`, `discord-answers.ts` 가 그 위의 얇은 층)와 텔레그램(`telegram-channel.ts`, 수신은 `cli-telegram.ts`). 슬랙·도리톡 채널은 회귀 시험에서 이미 같은 루프로 왕복하니, 옮기는 일은 그 채널을 `Channel` 로 만들어 수신 경로에 꽂는 것이다.
+`startReplyLoop({ channel, stateName, stateDir, config, rts })` 에 넘기면 나머지는 같다. 지금 이 구조로 도는 것은 셋이다 — 디스코드(`discord-channel.ts`, `discord-answers.ts` 가 그 위의 얇은 층), 텔레그램(`telegram-channel.ts`, 수신은 `cli-telegram.ts`), 슬랙(`slack-channel.ts`, 수신은 `cli-slack.ts`). 도리톡 채널은 회귀 시험에서 이미 같은 루프로 왕복하니, 옮기는 일은 그 채널을 수신 경로에 꽂는 것이다.
 
 ## 답은 온 곳으로만
 
@@ -54,6 +54,7 @@ type Channel = {
 |---|---|
 | `channel-roundtrip.test.ts` | 디코·텔레·슬랙 각각: 방 글 → 판 넘김 → 답이 그 방에 한 번만 |
 | `telegram-roundtrip.test.ts` | 텔레그램 수신 전체(`runTelegramInbound`): 무한 폴링 → 판 → 답이 그 주제로 |
+| `slack-roundtrip.test.ts` | 슬랙 수신 전체(`runSlackInbound`): 폴링 → 판 → 답이 그 스레드로 |
 | `channel-isolation.test.ts` | 같은 답 두 번 금지, 메신저 간 섞임 금지 |
 | `pane-session.test.ts` | 판의 세션 고르기: 다른 레인 파일 금지, 부팅 세대, pgid, 재시도 |
 | `discord-pane-miss.test.ts` | 판 못 찾음 note, probe.cwd 우선, list 1회 |

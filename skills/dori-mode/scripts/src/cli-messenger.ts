@@ -22,16 +22,16 @@ import {
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
-import { slackIdentity } from "./messenger/slack-identity.ts";
-import { pollSlackInbound } from "./messenger/slack-inbound.ts";
+import { ownerFrom } from "./messenger/slack-identity.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { realTimers } from "./messenger/typing.ts";
-import { adaptDiscord, adaptSlack } from "./messenger/unified.ts";
+import { adaptDiscord } from "./messenger/unified.ts";
 import { transcribe, TranscriptionError } from "./messenger/voice.ts";
 import { routerOptionsFromEnv, routeTag } from "./router.ts";
 import { realClock, run } from "./run.ts";
+import { runSlackInbound, slackInboundLog } from "./cli-slack.ts";
 import { runTelegramInbound } from "./cli-telegram.ts";
 
 /** Messenger errors are one line, never a stack. */
@@ -186,22 +186,20 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
     return await runTelegramInbound({ config, clock: realClock, run, env: process.env, die }, minutes);
   if (key === "discord") return await discordInbound(config);
   if (key !== "slack") die("inbound supports slack, telegram or discord");
-  const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
-  const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
-  const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
-  const told = new Set<string>();
-  const warn = (message: string) => {
-    if (!told.has(message)) console.log(`WARN ${message}`.slice(0, 300));
-    told.add(message);
-  };
-  const self = await slackIdentity(slack, warn);
-  console.log("INBOUND_READY slack");
-  await every(minutes, async () => {
-    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn }))
-      console.log(
-        `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(process.env))}`,
-      );
-  });
+  return await runSlackInbound(
+    {
+      config,
+      auth: slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN)),
+      clock: realClock,
+      run,
+      ledger: new ThreadLedger(`${config.stateDir}/slack-threads.json`),
+      log: slackInboundLog(config),
+      ownerGate: ownerFrom(process.env["DORI_SLACK_OWNER_ID"]),
+      env: process.env,
+      die,
+    },
+    minutes,
+  );
 };
 
 export const messengerCommands: Readonly<Record<string, Command>> = {

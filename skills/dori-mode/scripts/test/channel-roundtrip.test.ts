@@ -7,10 +7,10 @@
  */
 import { expect, test } from "bun:test";
 
-import type { Channel, RoomMessage } from "../src/messenger/channel.ts";
-import { promptOf, roomWhere } from "../src/messenger/channel.ts";
+import type { Channel } from "../src/messenger/channel.ts";
 import { Discord } from "../src/messenger/discord.ts";
 import { discordChannel } from "../src/messenger/discord-channel.ts";
+import { slackChannel } from "../src/messenger/slack-channel.ts";
 import { telegramChannel } from "../src/messenger/telegram-channel.ts";
 import type { Http, HttpRequest } from "../src/messenger/http.ts";
 import { startReplyLoop } from "../src/messenger/reply-loop.ts";
@@ -22,14 +22,8 @@ const quiet = { now: () => 0, sleep: async () => {} };
 
 /**
  * Each messenger's channel: the real shipped one where it exists, built from its own client, so the shared loop is
- * exercised exactly as production runs it. Slack's channel ships in its own PR, so it is built here from its client.
+ * exercised exactly as production runs it. Slack's and Telegram's channels both ship now, so both are the real ones.
  */
-const slackChannel = (slack: Slack): Channel => ({
-  platform: "slack",
-  prompt: (m: RoomMessage, sessionPath: string) =>
-    promptOf({ where: roomWhere("슬랙 수신", m, "채널"), m, sessionPath, answerHint: "슬랙으로 올라갑니다" }),
-  post: async (t, part) => [(await slack.post(t.room, part, t.thread)).ts],
-});
 
 type Case = {
   readonly name: string;

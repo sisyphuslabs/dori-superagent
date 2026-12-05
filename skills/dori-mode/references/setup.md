@@ -48,7 +48,7 @@ Ask which mode, give the trade-off as a short list, and wait for the choice:
 
 For bot-token inbound, `users:read` is recommended for `bots.info` to resolve the app ID and enable full self-app exclusion. To grant it, add `users:read` under Bot Token Scopes on the Slack app's OAuth & Permissions page and reinstall the app. Without the scope, inbound prints one warning naming `users:read` and continues excluding its own user and bot IDs. Other identity lookup errors still stop startup.
 
-Record the choice. With a user token, set `DORI_SLACK_TOKEN` and `DORI_SLACK_COOKIE` (the `d` cookie from that member's browser session). With a bot token, set `DORI_SLACK_TOKEN` to the `xoxb-` token. If you run a second Dori home on the same machine, also write that home's token to `slack-token` next to its `config.json` (`chmod 600`): `dori launch` then hands its lanes the file's path, never the token (see `dori launch` in `scripts.md`).
+Record the choice. With a user token, set `DORI_SLACK_TOKEN` and `DORI_SLACK_COOKIE` (the `d` cookie from that member's browser session). With a bot token, set `DORI_SLACK_TOKEN` to the `xoxb-` token. `DORI_SLACK_OWNER_ID` is required: set it to your own `U…` id. `dori inbound slack` hands only your messages to the pane, so another bot's post is logged instead of being answered and looping bot-to-bot. Until it is set — or while it holds a value that is not a Slack id — the receiver takes nothing and logs one warning naming the variable, so setting it later needs only a restart. (The Telegram receiver instead refuses to start without its own owner id.) If you run a second Dori home on the same machine, also write that home's token to `slack-token` next to its `config.json` (`chmod 600`): `dori launch` then hands its lanes the file's path, never the token (see `dori launch` in `scripts.md`).
 
 ## 3. Bot
 
@@ -82,7 +82,7 @@ Arm these as persistent monitors in your own session:
 | dead panes | `dori dead-panes --loop 3` | `^(DEAD_PANE\|UNRECOGNISED_PANE)` |
 | host guard | `dori guard --loop 1` | `^HOST_GUARD` |
 | freshness | `dori freshness --loop 5` | `^(NUDGED\|POSTED\|NO-REPORT\|PENDING-REPORT\|STALE-REPORT\|STALLED\|JOURNAL-ERROR\|WORKING-WHILE-PAUSED)` |
-| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^INBOUND` |
+| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^INBOUND` (only unread counts: the receiver answers owner messages itself) |
 | Telegram inbound (Telegram only) | `DORI_TELEGRAM_TOKEN=… DORI_TELEGRAM_OWNER_ID=… dori inbound telegram --loop 1` | `^INBOUND_READY` (printed once at start: per-message `INBOUND` lines would wake the agent twice, since the receiver now also prompts the lead) |
 | presence (optional) | `dori presence slack` or `dori presence discord` | `^PRESENCE_READY` |
 

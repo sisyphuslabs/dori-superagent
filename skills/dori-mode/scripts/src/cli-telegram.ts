@@ -7,21 +7,13 @@
  * The message goes to the room's pane through the shared reply loop, so its answer lands back in this chat — in the
  * topic it came from — and nowhere else.
  */
-import { statSync } from "node:fs";
 
 import type { DoriConfig } from "./config.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { forPane } from "./messenger/channel.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
-import {
-  type Pending,
-  note,
-  pendingPath,
-  readPending,
-  readPendingStrict,
-  writePending,
-} from "./messenger/room-state.ts";
+import { note, pendingPath, pruneDeadPending, readPending, readPendingStrict } from "./messenger/room-state.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { telegramChannel } from "./messenger/telegram-channel.ts";
 import { envInt, fileTgInboundStore, type TgInbound, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -137,36 +129,9 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
     env["DORI_TELEGRAM_GROUP_ID"] === undefined ? undefined : intOf(env, "DORI_TELEGRAM_GROUP_ID", dieOf);
   const topicId = env["DORI_TELEGRAM_TOPIC_ID"] === undefined ? undefined : intOf(env, "DORI_TELEGRAM_TOPIC_ID", dieOf);
   const oneShot = minutes <= 0;
-  // A previous run's pending entry must never be answered by this one: its `offset` points into a log this run did not
-  // write, so the reply loop would post whatever the pane said last — a different, later message's answer — into the
-  // room. Only an entry that can no longer be answered is dropped: its log is gone, or the log is shorter than the
-  // offset (nothing it points at exists any more). An entry whose pane simply has not written yet is still in flight —
-  // the reply loop waits up to 20 minutes — so it keeps its place across a restart.
-  //
-  // This runs before the reply loop starts, so no read can see the file in its pre-prune shape.
-  const pendingFile = pendingPath(config.stateDir, "telegram");
-  const kept: Pending[] = [];
-  for (const p of readPending(pendingFile)) {
-    let size: number | undefined;
-    try {
-      size = statSync(p.sessionPath).size;
-    } catch {
-      // A log removed between the existence check and the stat is "not kept", not a crash out of the CLI.
-      size = undefined;
-    }
-    if (p.sessionPath !== "" && size !== undefined && size >= p.offset) {
-      kept.push(p);
-      continue;
-    }
-    note(
-      config.stateDir,
-      size === undefined
-        ? `dropped a pending answer for ${p.messageId}: its session log is gone`
-        : `dropped a pending answer for ${p.messageId}: its session log is shorter than the entry's offset`,
-      "telegram",
-    );
-  }
-  writePending(pendingFile, kept);
+  // A previous run's pending entry must never be answered by this one; the shared prune keeps the ones still answerable
+  // and says why it dropped the rest. It runs before the reply loop, so no read sees the file in its pre-prune shape.
+  pruneDeadPending(config.stateDir, "telegram");
 
   const replies = startReplyLoop({
     channel: telegramChannel(tg),

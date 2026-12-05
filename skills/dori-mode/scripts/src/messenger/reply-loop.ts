@@ -54,13 +54,17 @@ const older = (a: Pending, b: Pending): number =>
   a.offset - b.offset || a.messageId.length - b.messageId.length || (a.messageId < b.messageId ? -1 : 1);
 
 /**
- * Every message waiting at once in one room and one session log is waiting for the same turn: they are greeted by one
- * answer, read from where the earliest one was handed over, and posted as a reply to the newest.
+ * Every message waiting at once in one room, one thread and one session log is waiting for the same turn: they are
+ * greeted by one answer, read from where the earliest one was handed over, and posted as a reply to the newest.
+ *
+ * The thread is part of the group, not just the channel: a Slack thread lives inside its channel's id, so two questions in
+ * two threads of one channel are two conversations. Grouping by channel alone answered them with one reply and posted it
+ * into the newest thread only, silently dropping the other (2026-12-04).
  */
 export const batches = (pending: readonly Pending[]): Batch[] => {
   const groups = new Map<string, Pending[]>();
   for (const p of pending) {
-    const k = `${p.channel}\u0000${p.sessionPath}`;
+    const k = `${p.channel}\u0000${p.thread ?? ""}\u0000${p.sessionPath}`;
     groups.set(k, [...(groups.get(k) ?? []), p]);
   }
   return [...groups.values()].map((items) => {

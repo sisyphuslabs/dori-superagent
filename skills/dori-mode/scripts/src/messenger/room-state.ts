@@ -3,7 +3,7 @@
  * messenger keeps its own file (`discord-reply-pending.json`, `telegram-reply-pending.json`), so one messenger's
  * pending list is never read and posted by another.
  */
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type Pending = {
@@ -53,4 +53,35 @@ export const note = (stateDir: string, line: string, name = "discord"): void => 
   try {
     appendFileSync(logPath(stateDir, name), `[${new Date().toISOString()}] ${line}\n`);
   } catch {}
+};
+
+/**
+ * Drops the pending entries this run can never answer, and says so per entry. Left in, a dead entry makes `answer()` spin
+ * the whole MAX_WAIT_MS on its batch, and batches run one at a time, so the owner's later questions wait behind it with no
+ * log line saying why. Both receivers prune with this before starting the reply loop.
+ */
+export const pruneDeadPending = (stateDir: string, name: string): void => {
+  const path = pendingPath(stateDir, name);
+  const kept: Pending[] = [];
+  for (const p of readPending(path)) {
+    let size: number | undefined;
+    try {
+      size = statSync(p.sessionPath).size;
+    } catch {
+      // A log removed between the existence check and the stat is "not kept", not a crash out of the CLI.
+      size = undefined;
+    }
+    if (p.sessionPath !== "" && size !== undefined && size >= p.offset) {
+      kept.push(p);
+      continue;
+    }
+    note(
+      stateDir,
+      size === undefined
+        ? `dropped a pending answer for ${p.messageId}: its session log is gone`
+        : `dropped a pending answer for ${p.messageId}: its session log is shorter than the entry's offset`,
+      name,
+    );
+  }
+  writePending(path, kept);
 };
