@@ -1,7 +1,7 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import { type Deps, chatLanes, prompt } from "./harness.ts";
 import { runHook } from "./hooks.ts";
-import { flushInbox, sendOrThrow, tellLead } from "./inbox.ts";
+import { flushInbox, send, sendOrThrow, tellLead } from "./inbox.ts";
 import { Refusal } from "./refusal.ts";
 import { refText } from "./refs.ts";
 import type { Lane } from "./store-types.ts";
@@ -62,6 +62,17 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
       if (lane === undefined || !watched(lane) || lane.sessionRef.id !== listed.sessionRef.id) continue;
       const now = d.now();
       const finding = await watchdogFinding(d, lane);
+      // A repeat is warned once before it closes the lane: a lane re-running one test rewrites one log, and two lanes
+      // were closed mid-work for it (2026-12-04). After the warning only a higher count, more repeats, closes it.
+      if (finding?.rule === "repeat" && finding.count <= (lane.repeatWarned?.count ?? -1)) continue;
+      if (finding?.rule === "repeat" && lane.repeatWarned === undefined) {
+        lane.repeatWarned = { at: now, count: finding.count };
+        d.store.saveLane(lane);
+        const warning = `[DUTY] 같은 임시 파일(${finding.path})을 ${finding.count}번 쓰고 있어요. 같은 것을 되풀이하고 있으면 멈추고 report 로 막힌 것을 적은 뒤 다른 길로 가세요. 더 되풀이하면 감시기가 이 레인을 닫습니다.`;
+        await send(d, lane.key, warning, "duty").catch(() => undefined);
+        events.push({ lane: lane.key, action: "watchdog-repeat-warned" });
+        continue;
+      }
       if (finding) {
         const notice = (await tripWatchdog(d, lane, finding)).notice;
         events.push({ lane: lane.key, action: `watchdog-${finding.rule}`, detail: notice });

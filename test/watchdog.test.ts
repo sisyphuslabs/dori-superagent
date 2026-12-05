@@ -85,6 +85,12 @@ describe("duty watchdog", () => {
       "$ rm /tmp/proxy-dbg.mjs",
       "$ cat > /tmp/proxy-dbg.mjs <<'EOF'",
     ].join("\n");
+    // The first sighting only warns: re-running a test that rewrites one log is normal work (2026-12-04).
+    expect(await dutyTick(d)).toContainEqual({ lane: "loop-lane", action: "watchdog-repeat-warned" });
+    expect(w.panes.has(lane.paneId)).toBe(true);
+    expect(d.store.lane("loop-lane")?.repeatWarned?.count).toBe(5);
+    expect((await dutyTick(d)).some((e) => e.action === "watchdog-repeat")).toBe(false);
+    w.panes.get(lane.paneId)!.screen += "\n$ rm /tmp/proxy-dbg.mjs\n$ cat > /tmp/proxy-dbg.mjs <<'EOF'";
     const events = await dutyTick(d);
     expect(events).toContainEqual({
       lane: "loop-lane",

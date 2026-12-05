@@ -23,6 +23,8 @@ export type Lane = {
   cwd: string;
   budgetMin?: number;
   watchdog?: WatchdogFinding & { at: number };
+  /** The repeat rule warned the lane once at this count; only more repeats after the warning close it. */
+  repeatWarned?: { at: number; count: number };
   status: LaneStatus;
   createdAt: number;
   lastActivityAt: number;
