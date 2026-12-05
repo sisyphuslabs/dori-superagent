@@ -113,7 +113,9 @@ const USAGE = `dori <command> [options]
   er     [--loop MIN]                  infirmary: ER <key> <rate-limit|model-dead|context-overflow|auth> -> prescription
   inbound slack [--loop MIN]           print INBOUND lines: Slack unread thread replies in threads
                                        the Dori posted in (any helper), DMs and channels with unread mentions
-  inbound telegram [--loop MIN]        owner DMs and the configured topic are handed to the pane and answered in that chat; edits and media are printed`;
+  inbound telegram [--loop MIN]        owner DMs and the configured topic are handed to the pane and answered in that chat; edits and media are printed.
+                                       Without --loop it polls once, then waits up to 20 min for those answers before returning
+`;
 
 const config = await loadConfig().catch((e: unknown) =>
   e instanceof ConfigError ? die(e.message) : Promise.reject(e),

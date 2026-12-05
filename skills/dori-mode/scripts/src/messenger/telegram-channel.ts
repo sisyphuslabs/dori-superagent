@@ -11,9 +11,13 @@ import type { Telegram } from "./telegram.ts";
 export const MAX_TELEGRAM_CHARS = 4096;
 
 /**
- * `Telegram.send` refuses any body containing `$(`, because that text is unsafe to hand to a shell — but an answer is
- * posted, never executed, and the pane quotes shell snippets often. Only that one sequence is rewritten: the backtick
- * look-alike `forPane` applies is for typing into the pane, and rewriting it here would break a code span in a reply.
+ * `Telegram.send` refuses any body containing `$(`, because `guardText` treats that sequence as unsafe — but this text is
+ * posted as JSON and never run through a shell, so the refusal protects nothing here. Only that one sequence is rewritten;
+ * the backtick look-alike `forPane` applies is for typing into the pane, and rewriting it here would break a code span.
+ *
+ * The cost, which an owner can see: a code snippet in an answer that contains `$(…)` arrives as `$ (…)`. The cleaner fix
+ * is to drop `guardText` from the XML/JSON send paths and keep it only where a shell string is built, but `guardText` is
+ * shared with Discord and Slack, so that belongs in its own change rather than this one.
  */
 const safeForTelegram = (text: string): string => text.replace(/\$\(/g, "$ (");
 

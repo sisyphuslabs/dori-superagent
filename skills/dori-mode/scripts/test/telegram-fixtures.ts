@@ -12,11 +12,13 @@ import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
-export const OWNER = 7673226638;
+// Synthetic: nothing in the receiver needs a real Telegram account id, and a real one is personal data in a repo.
+export const OWNER = 1001;
 export const CHAT = -1001234567890;
 export const TOPIC = 12;
 export const LEAD = "t99";
-export const CWD = "/Users/jib/.dori-superagent";
+// A path that looks like a session cwd without naming anyone's home directory.
+export const CWD = "/tmp/dori-test-workspace";
 
 const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
 
@@ -37,7 +39,8 @@ export const ANSWER = "답";
 
 export const paneSession = (sessionsDir: string): string => {
   const id = "01234567-89ab-cdef-0123-456789abcdef";
-  const dir = join(sessionsDir, "--Users-jib-.dori-superagent--");
+  // The session directory is CWD with separators and dots flattened, the way omo names it.
+  const dir = join(sessionsDir, `--${CWD.replaceAll("/", "-").replace(/^-|-$/g, "")}--`.replaceAll(".", "-"));
   mkdirSync(join(dir, "session-holders", id), { recursive: true });
   const path = join(dir, `2026-12-04T06-21-20-145Z_${id}.jsonl`);
   writeFileSync(path, "");
