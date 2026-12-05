@@ -13,9 +13,11 @@ import {
   FIX_PREFIX,
   huntFixBrief,
   huntFixKey,
+  incidentCandidates,
   pickCandidate,
   selfBrief,
   selfKey,
+  type SeenFault,
   mentionedNumbers,
   sigOf,
 } from "./fixer.ts";
@@ -27,17 +29,8 @@ const DAY = 86_400_000;
 
 /** Faults of the last day: what the incident scanner saw, and the 맥손 tasks that failed for a reason in the code. */
 const candidates = (config: DoriConfig, since: number): Candidate[] => {
-  const seen = readJson<{ seen?: Record<string, { count?: number; lastAt?: string; file?: string; sample?: string }> }>(
-    join(config.stateDir, "incidents.json"),
-  );
-  const out: Candidate[] = Object.entries(seen?.seen ?? {})
-    .filter(([, v]) => Date.parse(v.lastAt ?? "") >= since)
-    .map(([sig, v]) => ({
-      sig,
-      source: `log ${v.file ?? "?"}`,
-      count: v.count ?? 1,
-      evidence: [(v.sample ?? sig).slice(0, 400)],
-    }));
+  const seen = readJson<{ seen?: Record<string, SeenFault> }>(join(config.stateDir, "incidents.json"));
+  const out = incidentCandidates(seen?.seen ?? {}, since);
   const mac = new Map<string, Candidate>();
   for (const e of readHistory(join(config.stateDir, "mac"), since).filter(fixableFailure)) {
     const sig = `mac: ${sigOf(e.text)}`;

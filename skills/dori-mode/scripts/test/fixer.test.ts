@@ -6,6 +6,7 @@ import {
   fixButtons,
   huntFixBrief,
   huntFixKey,
+  incidentCandidates,
   mentionedNumbers,
   parseFixPress,
   parseResult,
@@ -122,4 +123,28 @@ test("the numbers an issue's comments mention, not its own, are where a claiming
     ),
   ).toEqual(["47648"]);
   expect(mentionedNumbers([{}], "1")).toEqual([]);
+});
+
+test("a fault the scanner already reported as an issue is not picked again by the nightly fixer", () => {
+  // 2026-12-05: the scanner reported READY_CLOSE ... failed as issue #16 and opened a lane for it; the fixer then saw
+  // the same log line, picked it again, and opened a second lane beside it (fix-self-20261204, PR #17).
+  const since = Date.parse("2026-12-04T00:00:00Z");
+  const c = incidentCandidates(
+    {
+      "READY_CLOSE bridge-session-polish failed: lane bridge-session-polish pane is working": {
+        count: 4,
+        lastAt: "2026-12-04T12:11:11Z",
+        file: "watchdog.err.log",
+        sample: "READY_CLOSE bridge-session-polish failed: lane bridge-session-polish pane is working",
+        issue: "https://github.com/o/r/issues/16",
+      },
+      "Error: boom": { count: 3, lastAt: "2026-12-04T12:00:00Z", file: "a.err.log", sample: "Error: boom" },
+      "Error: long ago": { count: 9, lastAt: "2026-11-01T00:00:00Z", file: "a.err.log", sample: "Error: long ago" },
+    },
+    since,
+  );
+  expect(c.map((x) => x.sig)).toEqual(["Error: boom"]);
+  expect(c[0]).toMatchObject({ source: "log a.err.log", count: 3, evidence: ["Error: boom"] });
+  // The reported fault has the higher count, so without the filter it would be the night's pick.
+  expect(pickCandidate(c, {}, Date.parse("2026-12-05T02:30:00Z"))?.sig).toBe("Error: boom");
 });
