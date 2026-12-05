@@ -15,6 +15,7 @@ import { decisionsCommands } from "./cli-decisions.ts";
 import { fixerCommands } from "./cli-fixer.ts";
 import { macCommands } from "./cli-mac.ts";
 import { browserCommands } from "./cli-browser.ts";
+import { connectCommands } from "./cli-connect.ts";
 import { notifyCommands } from "./cli-notify.ts";
 import { routeCommands } from "./cli-route.ts";
 import { shortsCommands } from "./cli-shorts.ts";
@@ -98,6 +99,8 @@ const USAGE = `dori <command> [options]
   mac stop | resume                    the stop switch (도리방 "멈춰" / "재개"); the chord ctrl+alt+shift+escape stops too
   browser serve | tabs | open --url U | go --url U | snapshot | text | click --ref eN | type --ref eN --text T [--submit] | scroll | back
                                        도리 손: the Safari extension hand in the owner's Safari (127.0.0.1 bridge)
+  connect list | <service>             원격 MCP 연결: mcp.json 에 넣고, 도리방 [연결] 버튼 → 서비스 로그인·허용 →
+                                       도리톡 Worker 콜백 → auth-complete → 도구가 올라왔는지 확인 (폰·맥 어디서든)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
   dorichat                             도리방 listener: approval button presses and the owner's text -> lead inbox
   fixer [--dry-run] | fixer pending | fixer go|drop <key>
@@ -174,6 +177,8 @@ const flags = parseArgs({
     ref: { type: "string" },
     tab: { type: "string" },
     submit: { type: "boolean" },
+    "wait-min": { type: "string" },
+    "no-room": { type: "boolean" },
   },
 });
 
@@ -195,6 +200,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...notifyCommands,
   ...macCommands,
   ...browserCommands,
+  ...connectCommands,
   ...fixerCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
