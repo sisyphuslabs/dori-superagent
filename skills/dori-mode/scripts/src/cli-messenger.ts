@@ -26,14 +26,13 @@ import { slackIdentity } from "./messenger/slack-identity.ts";
 import { pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
-import { envInt, fileTgInboundStore, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
-import { formatTelegramInbound } from "./messenger/telegram-line.ts";
 import { ThreadLedger } from "./messenger/thread-ledger.ts";
 import { realTimers } from "./messenger/typing.ts";
-import { adaptDiscord, adaptSlack, adaptTelegram } from "./messenger/unified.ts";
+import { adaptDiscord, adaptSlack } from "./messenger/unified.ts";
 import { transcribe, TranscriptionError } from "./messenger/voice.ts";
 import { routerOptionsFromEnv, routeTag } from "./router.ts";
 import { realClock, run } from "./run.ts";
+import { runTelegramInbound } from "./cli-telegram.ts";
 
 /** Messenger errors are one line, never a stack. */
 export const messengerErrors = [MessengerError, UnsafeMessageError, TranscriptionError] as const;
@@ -127,39 +126,6 @@ const presence: Command = async ({ key }) => {
   } else die("presence needs slack or discord");
 };
 
-const telegramInbound = async (stateDir: string, minutes: number): Promise<void> => {
-  const tg = new Telegram(
-    fetchHttp,
-    realClock,
-    process.env["DORI_TELEGRAM_TOKEN"] ?? die("DORI_TELEGRAM_TOKEN is not set"),
-  );
-  const store = fileTgInboundStore(`${stateDir}/telegram-offset`);
-  const num = (name: string): number => {
-    try {
-      return envInt(name, process.env[name]);
-    } catch (e) {
-      return die(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const ownerId = num("DORI_TELEGRAM_OWNER_ID");
-  const groupChatId = process.env["DORI_TELEGRAM_GROUP_ID"] === undefined ? undefined : num("DORI_TELEGRAM_GROUP_ID");
-  const topicId = process.env["DORI_TELEGRAM_TOPIC_ID"] === undefined ? undefined : num("DORI_TELEGRAM_TOPIC_ID");
-  console.log(`INBOUND_READY telegram owner=${ownerId} group=${groupChatId ?? "-"} topic=${topicId ?? "-"}`);
-  await telegramInboundLoop(
-    tg,
-    store,
-    {
-      ownerId,
-      ...(groupChatId !== undefined ? { groupChatId } : {}),
-      ...(topicId !== undefined ? { topicId } : {}),
-    },
-    minutes,
-    (i) =>
-      console.log(formatTelegramInbound(i) + routeTag(adaptTelegram(i).message, routerOptionsFromEnv(process.env))),
-    (m) => console.log(`WARN ${m}`.slice(0, 300)),
-  );
-};
-
 const discordInbound = async (config: DoriConfig): Promise<void> => {
   const stateDir = config.stateDir;
   // The room's INBOUND lines belong in the log the bridge writes, not in the lead pane's screen.
@@ -216,7 +182,8 @@ const discordInbound = async (config: DoriConfig): Promise<void> => {
 
 const inbound: Command = async ({ key, loopMinutes, config }) => {
   const minutes = loopMinutes();
-  if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
+  if (key === "telegram")
+    return await runTelegramInbound({ config, clock: realClock, run, env: process.env, die }, minutes);
   if (key === "discord") return await discordInbound(config);
   if (key !== "slack") die("inbound supports slack, telegram or discord");
   const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));

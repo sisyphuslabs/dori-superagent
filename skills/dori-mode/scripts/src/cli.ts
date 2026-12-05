@@ -111,8 +111,9 @@ const USAGE = `dori <command> [options]
   incidents [--report]                 repeating faults in Dori's own logs; --report files issue + backlog + tells owner
   render-er <log-dir> [--rerun]        diagnose MoviePy/ffmpeg logs; --rerun runs only curable failed jobs via hooks.render
   er     [--loop MIN]                  infirmary: ER <key> <rate-limit|model-dead|context-overflow|auth> -> prescription
-  inbound slack|telegram [--loop MIN]  print INBOUND lines: Slack unread thread replies / Telegram owner DMs, edits and media + configured topic
-                                       the Dori posted in (any helper), DMs and channels with unread mentions`;
+  inbound slack [--loop MIN]           print INBOUND lines: Slack unread thread replies in threads
+                                       the Dori posted in (any helper), DMs and channels with unread mentions
+  inbound telegram [--loop MIN]        owner DMs and the configured topic are handed to the pane and answered in that chat; edits and media are printed`;
 
 const config = await loadConfig().catch((e: unknown) =>
   e instanceof ConfigError ? die(e.message) : Promise.reject(e),

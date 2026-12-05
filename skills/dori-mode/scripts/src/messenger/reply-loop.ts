@@ -83,6 +83,14 @@ const targetOf = (channel: Channel, p: Pending): RoomTarget => ({
   ...(p.thread === undefined ? {} : { thread: p.thread }),
 });
 
+/**
+ * A pending entry's key: a message id is unique inside its room only, and two rooms that happen to share one collided
+ * when this was the bare id — the second was dropped from pending, its answer counted as posted, and the owed set
+ * matched the wrong room. Exported so the receiver's own drain uses the same key instead of drifting.
+ */
+export const keyOf = (p: { readonly channel: string; readonly messageId: string }): string =>
+  `${p.channel}\u0000${p.messageId}`;
+
 export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
   const { channel, config, rts, stateDir } = opts;
   const pollMs = opts.pollMs ?? POLL_MS;
@@ -120,7 +128,7 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
     // lands while the pane is still working, or after it has gone idle, can be told apart from that one.
     const own = before === "idle" ? size : undefined;
     writePending(path, [
-      ...pending.filter((p) => p.messageId !== message.messageId),
+      ...pending.filter((p) => keyOf(p) !== keyOf({ channel: message.room, messageId: message.messageId })),
       { ...item, offset: size, ...(own === undefined ? {} : { ownFrom: own }) },
     ]);
     return true;
@@ -162,11 +170,11 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       }
       // The same answer is never posted twice for one message: a retry after a failed post, or a second pass over the
       // same entry, would put the same words in the room again.
-      if (posted.has(b.replyTo)) return true;
+      if (posted.has(keyOf({ channel: b.room, messageId: b.replyTo }))) return true;
       const others = b.items.map((i) => i.messageId).filter((id) => id !== b.replyTo);
       try {
         const ids = await postAnswer(channel, targetOf(channel, b.items[b.items.length - 1] as Pending), text);
-        for (const i of b.items) posted.add(i.messageId);
+        for (const i of b.items) posted.add(keyOf(i));
         note(
           stateDir,
           `posted ${ids.length} message(s) for ${b.replyTo}${others.length ? ` (with ${others.join(", ")})` : ""}`,
@@ -186,11 +194,11 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       const pending = readPending(path);
       if (pending.length === 0) continue;
       const done = new Set<string>();
-      for (const b of batches(pending)) if (await answer(b)) for (const i of b.items) done.add(i.messageId);
+      for (const b of batches(pending)) if (await answer(b)) for (const i of b.items) done.add(keyOf(i));
       // Read again before writing: a message handed over while this pass waited is in the file, not in `pending`.
       writePending(
         path,
-        readPending(path).filter((p) => !done.has(p.messageId)),
+        readPending(path).filter((p) => !done.has(keyOf(p))),
       );
     }
   };
