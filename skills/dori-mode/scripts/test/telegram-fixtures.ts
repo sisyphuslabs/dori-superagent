@@ -1,7 +1,7 @@
 /**
  * Fixtures shared by the telegram receiver tests: the owner's chat in a forum topic, the pane that answers in its log,
- * and a poll that returns the given updates once. The real chat id, topic and owner are constants because the answer
- * must go back to that exact room.
+ * and a poll that returns the given updates once. The chat id, topic and owner below are synthetic by design — see the
+ * comment on them; never replace them with a real room's values.
  */
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { thisBootAtMs } from "../src/messenger/session-log.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import type { ChosenRuntimes, Ran, Runner } from "../src/run.ts";
 
 // Synthetic: nothing in the receiver needs a real Telegram account id, and a real one is personal data in a repo.
@@ -20,7 +21,7 @@ export const LEAD = "t99";
 // A path that looks like a session cwd without naming anyone's home directory.
 export const CWD = "/tmp/dori-test-workspace";
 
-const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
+export const ok = (body: unknown): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(body) });
 
 export const withState = async (run: (stateDir: string) => Promise<void> | void): Promise<void> => {
   const dir = mkdtempSync(join(tmpdir(), "telegram-receiver-"));
@@ -39,8 +40,7 @@ export const ANSWER = "답";
 
 export const paneSession = (sessionsDir: string): string => {
   const id = "01234567-89ab-cdef-0123-456789abcdef";
-  // The session directory is CWD with separators and dots flattened, the way omo names it.
-  const dir = join(sessionsDir, `--${CWD.replaceAll("/", "-").replace(/^-|-$/g, "")}--`.replaceAll(".", "-"));
+  const dir = sessionDirFor(sessionsDir, CWD);
   mkdirSync(join(dir, "session-holders", id), { recursive: true });
   const path = join(dir, `2026-12-04T06-21-20-145Z_${id}.jsonl`);
   writeFileSync(path, "");

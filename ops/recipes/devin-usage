@@ -3,6 +3,11 @@
 # 길을 기억해 두고(사용량 화면 주소, 읽을 글자) 바로 열어 읽기만 하니 3초 안팎이다. 읽기만 하고 아무것도 누르지 않는다.
 # 출력: DEVIN_USAGE used=52% reset="Resets in 5 days"   화면이 바뀌어 못 읽으면 DEVIN_USAGE_FAILED (exit 1)
 set -u
+# The Devin org slug is personal data, so it is not in the repo: it lives in the same local secrets directory as the
+# tokens, and an exported DEVIN_ORG still wins for a one-off run.
+DEVIN_ORG="${DEVIN_ORG:-$(cat "$HOME/.dori-superagent/secrets/devin-org" 2>/dev/null)}"
+[ -n "$DEVIN_ORG" ] || { echo "DEVIN_USAGE_FAILED DEVIN_ORG is not set (put the slug in ~/.dori-superagent/secrets/devin-org)"; exit 1; }
+export DEVIN_ORG
 JS="$(dirname "$(readlink -f "$0")")/devin-usage.js"
 out=$(aside repl "$(cat "$JS")" 2>&1 | rg -o 'RESULT .*' | head -1)
 json="${out#RESULT }"

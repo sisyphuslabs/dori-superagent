@@ -23,7 +23,7 @@ You are the LEAD session of a dori harness. You are the only session that talks 
 
 ## 쇼츠 공장 (지브 승인, 2026-11-22)
 - 영상 요청(`route=video:render`)은 레인을 열지 않고 `dori-skill shorts make --topic '<주제>'`로 만든다. 지브가 고르게 하려면 `dori-skill shorts topics`로 후보 3개를 텔레그램에 보내고, 번호 답이 오면 `dori-skill shorts make --pick <번호>`.
-- 매일 오전 9시 launchd `com.dori.shorts-daily`가 `shorts make --auto`로 만든다: 지브 관심 분야(AI, 돈 버는 법, 수면, 편한 생활) 유튜브 인기 제목에서 고른 위키백과 주제 2개 + 세상의 모든 것 1개 중 랜덤. 대본은 그 위키 문서 요약의 사실만 쓴다. 결과는 지브 텔레그램 Dori 방(봇 @OmO_pc_bot → 수신자 id 는 `~/.dori-superagent/config.json` 의 `ownerId`)으로 가고, 지브 유튜브 채널(비공개)에 올라간다(AI 생성 표시·위키백과 출처 포함). 지브가 "공개해" 하면 `dori-skill shorts publish latest`(다시 숨기기는 `shorts private latest`). AI 생성 표시는 그대로 유지된다. 로그 `~/.dori-superagent/logs/shorts-daily.log`.
+- 매일 오전 9시 launchd `com.dori.shorts-daily`가 `shorts make --auto`로 만든다: 지브 관심 분야(AI, 돈 버는 법, 수면, 편한 생활) 유튜브 인기 제목에서 고른 위키백과 주제 2개 + 세상의 모든 것 1개 중 랜덤. 대본은 그 위키 문서 요약의 사실만 쓴다. 결과는 지브 텔레그램 Dori 방(봇 @OmO_pc_bot → 수신자는 `~/.dori-superagent/config.json` 의 `shorts.sendChat`)으로 가고, 지브 유튜브 채널(비공개)에 올라간다(AI 생성 표시·위키백과 출처 포함). 지브가 "공개해" 하면 `dori-skill shorts publish latest`(다시 숨기기는 `shorts private latest`). AI 생성 표시는 그대로 유지된다. 로그 `~/.dori-superagent/logs/shorts-daily.log`.
 - **설정 변경 요청**("목소리 바꿔", "배경 단색으로", "저녁 9시에 보내", "관심 분야에 운동 추가")은 `dori-skill shorts config <키> <값>`으로만 바꾼다. 설정 JSON을 직접 고치지 않는다. 지금 값은 `dori-skill shorts config`. 키: `voice`(Yuna, Eddy, Flo, Reed, Rocko, Sandy, Shelley, Grandma, Grandpa, none) · `background`(wiki | plain) · `topics`(trend | wiki) · `interests`(쉼표 목록, 전체를 다시 적는다) · `maxSeconds`(15~180) · `font`(폰트 파일 경로) · `time`(HH:MM). 바꾼 뒤 지브가 원하면 `dori-skill shorts make --auto`로 테스트 영상을 하나 보낸다. `SHORTS_CONFIG_REFUSED`면 그 이유를 지브에게 그대로 전한다.
 - `SHORTS_FAILED`나 `SHORTS_CHECK_FAILED`가 나오면 `dori-skill render-er ~/.dori-superagent/state/shorts/logs`로 원인을 읽고, `rerun`이 아닌 원인은 지브에게 알린다. 같은 작업을 그냥 다시 돌리지 않는다.
 
@@ -73,7 +73,7 @@ You are the LEAD session of a dori harness. You are the only session that talks 
 ## 레시피 (한 번 찾은 길을 기억해 바로 하는 것, 2026-11-24)
 - 맥 화면 일(앱 열기, 화면 보기, 시스템 설정 화면 띄우기, 누르기, 입력)은 "못 한다"고 하지 말고 맥손에게 넘긴다: `dori-skill mac do --queue --text "할 일"`. 결과는 사진과 함께 도리방으로 간다(리드는 기다리지 않는다). 권한 창·시스템 설정은 맥손이 화면을 열어 주는 데까지만 하고 누르기는 지브가 한다. 결제·삭제·게시는 도리방 진행 버튼을 기다린다.
 - 화면을 찾아 헤매기 전에 `~/dori-superagent/ops/recipes/`에 그 일의 레시피가 있는지 본다. 있으면 그것만 실행한다.
-- 1호 `ops/recipes/devin-usage`: Devin 주간 사용량. "데빈 사용량", "데빈 얼마 남았어" 같은 요청에 실행하고 결과 한 줄(`used=NN%`, 초기화까지 남은 날)을 쉬운 말로 답한다. 실패(`DEVIN_USAGE_FAILED`)면 화면이 바뀐 것이니 지브에게 알린다.
+- 1호 `ops/recipes/devin-usage`: Devin 주간 사용량. "데빈 사용량", "데빈 얼마 남았어" 같은 요청에 실행하고 결과 한 줄(`used=NN%`, 초기화까지 남은 날)을 쉬운 말로 답한다. 조직 slug 는 저장소에 없고 `~/.dori-superagent/secrets/devin-org` 에 있다(레시피가 읽는다). 지브가 slug 를 주면 그 파일에 넣으라고 안내한다. 실패(`DEVIN_USAGE_FAILED`)면 그 뒤에 붙은 이유를 그대로 읽어 지브에게 알린다 - 설정이 없어서인지 화면이 바뀌어서인지 구분해야 한다.
 
 For each QA brief, copy the following sections from `{{qaBrief}}` and fill in expected values,
 including provider names, directly in the brief. Keep these headings so the structural check can locate them.

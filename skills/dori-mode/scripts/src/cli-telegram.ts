@@ -51,18 +51,6 @@ const intOf = (env: TelegramInboundDeps["env"], name: string, die: TelegramInbou
 /** A media-only message's body, so the lane is told what arrived instead of being pointed at a log that never had it. */
 const bodyOf = (i: TgInbound): string => i.text ?? (i.media === undefined ? "" : `[${i.media.kind} ${i.media.fileId}]`);
 
-/**
- * True when this message is still waiting for its answer, so an edit of it has not been answered yet. The reply loop keys
- * pending entries by the chat and the Telegram message id, which is what `keyOf` builds from.
- */
-const stillPending = (stateDir: string, i: TgInbound): boolean => {
-  const messageId = String(i.messageId ?? i.updateId);
-  return readPending(pendingPath(stateDir, "telegram")).some(
-    (p) => p.channel === String(i.chat) && p.messageId === messageId,
-  );
-};
-
-/** One message handed over and remembered, so a one-shot pass can wait for exactly its own answers. */
 const handOver = async (
   deps: TelegramInboundDeps,
   replies: ReturnType<typeof startReplyLoop>,
@@ -155,21 +143,29 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
     minutes,
     (i) => {
       console.log(formatTelegramInbound(i) + routeTag(adaptTelegram(i).message, routerOptionsFromEnv(env)));
-      // An edit replaces a message already answered: asking again would post a second answer to the same question. But
-      // an edit that arrives while the message is still pending is the owner fixing a typo or adding the detail it was
-      // missing, and answering the old text would be an answer to a question he no longer asked — so that one is handed
-      // over, and the reply loop's own duplicate guard keeps it from becoming a second answer once the first is out.
-      if (i.kind !== "message" && !stillPending(config.stateDir, i)) return;
+      // An edit is printed and never handed over, even when the original is still waiting. Re-handing it over looks
+      // helpful but is wrong twice: a message and its edit in one `getUpdates` response both arrive before any pending
+      // entry exists (the hand-overs are chained after the batch), and a second hand-over replaces the pending entry's
+      // offset so the first answer is skipped while the pane is asked twice. The owner sees the answer to the text he
+      // sent before the edit; a correction worth a new answer is a new message.
+      if (i.kind !== "message") return;
       chain = chain.then(async () => {
-        const taken = await handOver(deps, replies, i, rts).catch((e) => {
-          note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram");
-          console.log(`WARN hand-over failed for ${i.updateId}: ${String(e)}`.slice(0, 300));
-          return undefined;
-        });
-        // A hand-over the pane refused (no log, a draft in the box) leaves the owner with silence: the offset has already
-        // advanced, so the message never comes again. Say it on stdout, where a monitor sees it, not only in a log file
-        // nothing watches.
-        if (taken === undefined) {
+        // Two different events, deliberately told apart: `thrown` means the hand-over raised, `refused` means it ran and
+        // said no (the pane held a draft, or there was no session log). Both leave the owner with silence — the offset has
+        // already advanced, so the message never comes again — so each prints exactly one WARN naming its own cause.
+        // They must not collapse into one `undefined`: a catch that returned undefined fell through to the refusal branch
+        // and printed two lines for one exception, the second naming a cause that had not happened.
+        const outcome: { readonly id?: string } | { readonly thrown: true } | { readonly refused: true } =
+          await handOver(deps, replies, i, rts).then(
+            (id) => (id === undefined ? { refused: true as const } : { id }),
+            (e: unknown): { thrown: true } => {
+              note(config.stateDir, `hand-over failed: ${String(e)}`, "telegram");
+              console.log(`WARN telegram ${i.updateId} hand-over failed: ${String(e)}`.slice(0, 300));
+              return { thrown: true };
+            },
+          );
+        if ("refused" in outcome) {
+          note(config.stateDir, `the pane refused ${i.updateId}; not handed over`, "telegram");
           console.log(
             `WARN telegram ${i.updateId} was not handed over (pane busy or no session log); it will not be retried`.slice(
               0,
@@ -180,7 +176,8 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
         // Only a one-shot pass drains, so only it needs the ids; a daemon would grow this set forever.
         // The room travels with the id: another chat's same-numbered message must never satisfy this. `messageId` is
         // what `keyOf` builds from, and the pending entry keeps the chat as a string, so both sides match.
-        if (taken !== undefined && oneShot) owed.add(keyOf({ channel: String(i.chat), messageId: taken }));
+        if ("id" in outcome && outcome.id !== undefined && oneShot)
+          owed.add(keyOf({ channel: String(i.chat), messageId: outcome.id }));
       });
     },
     (m) => console.log(`WARN ${m}`.slice(0, 300)),

@@ -1,7 +1,7 @@
 /**
- * An edit of a message that is still waiting for its answer is the owner correcting himself, so it is handed over: the
- * answer to the pre-edit text would be an answer to a question he no longer asked. An edit of a message already answered
- * is only printed — answering it again would post a second answer to the same question.
+ * An edit is printed and never handed over, whether or not its original was answered: re-handing it over skips the first
+ * answer (a second hand-over replaces the pending entry's offset) and asks the pane twice. The owner sees the answer to
+ * the text he sent before the edit.
  */
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -71,10 +71,9 @@ test("an edit of a message already answered is printed and never handed over", (
     expect(delivered).toEqual([]);
   }));
 
-test("an edit of a message still waiting for its answer is handed over", () =>
+test("an edit of a message still waiting for its answer is not handed over either", () =>
   withState(async (stateDir) => {
     const sessionLog = paneSession(join(stateDir, "sessions"));
-    // The original message was handed over and is still pending: the pane has not answered yet.
     writeFileSync(join(stateDir, "telegram-reply-pending.json"), JSON.stringify([pendingEntry(sessionLog, "300", 0)]));
     const delivered: string[] = [];
     const { http } = recorder([edited(702, 300, "빌드 다시 돌려봐 — node 22 말고 20 으로")]);
@@ -96,6 +95,5 @@ test("an edit of a message still waiting for its answer is handed over", () =>
     ).catch(settle);
     await Promise.race([offsetSaved(stateDir), finished]);
 
-    expect(delivered).toHaveLength(1);
-    expect(delivered[0]).toContain("node 22 말고 20");
+    expect(delivered).toEqual([]);
   }));
