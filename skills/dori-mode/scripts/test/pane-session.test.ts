@@ -9,6 +9,8 @@ import { sessionLogOfPids, thisBootAtMs } from "../src/messenger/session-log.ts"
 import type { ChosenRuntimes } from "../src/run.ts";
 
 const CWD = "/Users/jib/.dori-superagent";
+/** root reads a mode-000 directory, so the unreadable-dir cases cannot be staged there. */
+const asRoot = process.getuid?.() === 0;
 const ROOM = "t8d";
 const ROOM_PID = 11813;
 const OTHER = "t8f";
@@ -121,10 +123,8 @@ test("the pane is listed once, and the probe's cwd names the session dir", () =>
     expect(lists).toBe(1);
   }));
 
-test("a session directory that cannot be read is reported once, not taken for no holder", () =>
+test.skipIf(asRoot)("a session directory that cannot be read is reported once, not taken for no holder", () =>
   withState(async (stateDir) => {
-    // root reads a directory whose mode forbids it, so the failure cannot be staged there.
-    if (process.getuid?.() === 0) return;
     const sessionsDir = join(stateDir, "sessions");
     const dir = sessionDir(sessionsDir);
     mkdirSync(dir, { recursive: true });
@@ -138,6 +138,20 @@ test("a session directory that cannot be read is reported once, not taken for no
     } finally {
       errors.mockRestore();
       chmodSync(dir, 0o755);
+    }
+  }),
+);
+
+test("a session directory that is simply absent is not an error worth a line", () =>
+  withState(async (stateDir) => {
+    const sessionsDir = join(stateDir, "sessions");
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // No session was ever held here: the ordinary case, and one the poll repeats every 1.5s.
+      expect(sessionLogOfPids(sessionsDir, CWD, [ROOM_PID])).toBeUndefined();
+      expect(errors.mock.calls).toHaveLength(0);
+    } finally {
+      errors.mockRestore();
     }
   }));
 

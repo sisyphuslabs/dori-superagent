@@ -154,7 +154,8 @@ test("the room's pane is found by its name when a restart gave it a new address"
     } as unknown as ChosenRuntimes;
     const base = { ...defaultConfig(stateDir), runtime: "hc" as const, leadPane: "discord-chat", sessionsDir };
     const roomCwd = "/Users/jib/.dori-superagent/workspace";
-    expect(await sessionPathForPane({ ...base, defaultCwd: roomCwd }, rts)).toBe(roomLog);
+    // defaultCwd differs from the listed cwd, so only the listing's cwd can find this log. The probe gives no cwd here.
+    expect(await sessionPathForPane({ ...base, defaultCwd: "/tmp/elsewhere" }, rts)).toBe(roomLog);
     // A pane whose agent process holds no session, and a name nothing carries, both get no path rather than a guess.
     expect(await sessionPathForPane({ ...base, leadPane: "hc:t1t", defaultCwd: "/tmp/lead" }, rts)).toBeUndefined();
     expect(await sessionPathForPane({ ...base, leadPane: "nobody", defaultCwd: roomCwd }, rts)).toBeUndefined();
