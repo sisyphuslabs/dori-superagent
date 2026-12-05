@@ -33,7 +33,7 @@ export const assistant = (text: string) =>
  * The lane's runtime: delivering the prompt starts the pane's turn (it lists as working, and the answer lands in its
  * log), and the turn ends after a few status reads, so the loop sees the working turn finish and then goes idle.
  */
-export const laneRuntime = (sessionLog: string, delivered: string[]) => {
+export const laneRuntime = (sessionLog: string, delivered: string[], answer = ANSWER) => {
   let reads = 0;
   let started = false;
   return {
@@ -45,7 +45,7 @@ export const laneRuntime = (sessionLog: string, delivered: string[]) => {
       },
       deliver: async (_ref: unknown, text: string) => {
         delivered.push(text);
-        appendFileSync(sessionLog, assistant(ANSWER));
+        appendFileSync(sessionLog, assistant(answer));
         started = true;
         // Each prompt starts a new turn: the pane is working again for the next few reads.
         reads = 0;
