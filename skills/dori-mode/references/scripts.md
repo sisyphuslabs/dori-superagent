@@ -248,14 +248,14 @@ Set `DORI_SLACK_OWNER_ID` to the owner's Slack user id (`U…` or `W…`): that 
 
 Only the owner's messages are handed to the room's pane (`leadPane`), and the answer is posted back into that channel — inside the thread it came from, or anchored under the message when it had no thread. Handed-over lines go to `<stateDir>/../logs/slack-inbound.log`, not stdout, so a monitor on `^INBOUND` is not woken for a question the reply loop is already answering; only `unread` counts are printed. Without `--loop` the command polls once and waits briefly for that pass's answers; with `--loop` it never returns and each pass drains at most four poll periods.
 
-Prints `INBOUND <source> <channel> <thread> <ts> <user> <text> route=<kind>:<destination>` to stdout only for `unread` counts and for a message the pane refused to take; a handed-over message goes to the log file instead. No `route=` on `unread` lines, which carry a count, not a message. It reads from three places, each message once:
+Prints `INBOUND <source> <channel> <thread> <ts> <user> <text> route=<kind>:<destination>` to stdout only for `unread` counts and for a message the pane refused to take; a handed-over message goes to the log file instead. No `route=` on `unread` lines, which carry a count, not a message, nor on a post the owner gate refused: the tag is built only for what will be handed over, since `routeTag` is a router pass per message. It reads from three places, each message once:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
 - `own-thread`: new replies in any thread the Dori posted in, tagged or not;
 - `unread`: DMs, group DMs and channels with unread mentions.
 
 Messages from other people and agents with a user ID are delivered; the Dori's own user, bot and app identities and housekeeping events are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.
 
-Every INBOUND line (Slack, Telegram, the Discord inbound log) ends with ` route=<kind>:<destination>`: the central router's pick (`chat:fast-model`, `coding:lane`, `coding:devin`, `video:render`, `status:status`). `DORI_DEVIN=off` sends all coding to `lane`. `dori route --text TEXT` prints the same pick for any text.
+Every INBOUND line for a message that reaches the pane (Slack, Telegram, the Discord inbound log) ends with ` route=<kind>:<destination>`: the central router's pick (`chat:fast-model`, `coding:lane`, `coding:devin`, `video:render`, `status:status`). `DORI_DEVIN=off` sends all coding to `lane`. `dori route --text TEXT` prints the same pick for any text.
 
 ### `dori inbound telegram [--loop MIN]`
 

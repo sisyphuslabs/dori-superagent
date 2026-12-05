@@ -163,23 +163,23 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
       if (stopped) break;
       try {
         for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
-          const line = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.source === "unread" ? "" : routeTag(adaptSlack(i).message, routerOptionsFromEnv(env))}`;
+          const head = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
           if (i.source === "unread") {
-            print(line);
+            print(head);
             continue;
           }
-          log(line);
-          // Only the owner's own messages are requests: another bot's post that is handed over gets answered, that answer is
-          // received again, and two bots answer each other forever (2026-11-17 상디). `refuseAll` is a malformed or unset
-          // owner id: take nothing rather than everything. Each logged-and-refused message is recorded as handled, so a room
-          // the receiver is not answering is logged once per message, not once per poll.
+          // Only the owner's own messages are requests: a bot's post answered makes two bots answer each other forever
+          // (2026-11-17 상디). `refuseAll` takes nothing. A refused post is logged, recorded, and not worth a router pass.
           if (gate.refuseAll === true || i.bot === true || (gate.ownerId !== undefined && i.user !== gate.ownerId)) {
+            log(head);
             if (!handled.has(`${i.channel}:${i.ts}`)) {
               handled.add(`${i.channel}:${i.ts}`);
               addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
             }
             continue;
           }
+          const line = head + routeTag(adaptSlack(i).message, routerOptionsFromEnv(env));
+          log(line);
           chain = chain
             .then(async () => {
               const taken = await handOver(deps, replies, i, rts).catch((e) => {
