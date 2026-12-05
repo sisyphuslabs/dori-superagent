@@ -83,6 +83,14 @@ const targetOf = (channel: Channel, p: Pending): RoomTarget => ({
   ...(p.thread === undefined ? {} : { thread: p.thread }),
 });
 
+/**
+ * A pending entry's key: a message id is unique inside its room only, and two rooms that happen to share one collided
+ * when this was the bare id — the second was dropped from pending, its answer counted as posted, and the owed set
+ * matched the wrong room. Exported so the receiver's own drain uses the same key instead of drifting.
+ */
+export const keyOf = (p: { readonly channel: string; readonly messageId: string }): string =>
+  `${p.channel}\u0000${p.messageId}`;
+
 export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
   const { channel, config, rts, stateDir } = opts;
   const pollMs = opts.pollMs ?? POLL_MS;
@@ -92,10 +100,6 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
   const pane = async (): Promise<SessionRef | undefined> =>
     (await resolveLeadRef(config, rts).catch(() => undefined))?.ref;
   let stopped = false;
-  // A message id is unique inside its room only. Keying by the bare id made two rooms that happen to share one collide:
-  // the second was dropped from pending, its answer counted as posted, and `owed` matched the wrong room.
-  const keyOf = (p: { readonly channel: string; readonly messageId: string }): string =>
-    `${p.channel}\u0000${p.messageId}`;
   const posted = new Set<string>();
 
   const enqueue = async (message: RoomMessage, sessionPath: string): Promise<boolean> => {
@@ -190,11 +194,11 @@ export const startReplyLoop = (opts: LoopOptions): ReplyLoop => {
       const pending = readPending(path);
       if (pending.length === 0) continue;
       const done = new Set<string>();
-      for (const b of batches(pending)) if (await answer(b)) for (const i of b.items) done.add(i.messageId);
+      for (const b of batches(pending)) if (await answer(b)) for (const i of b.items) done.add(keyOf(i));
       // Read again before writing: a message handed over while this pass waited is in the file, not in `pending`.
       writePending(
         path,
-        readPending(path).filter((p) => !done.has(p.messageId)),
+        readPending(path).filter((p) => !done.has(keyOf(p))),
       );
     }
   };

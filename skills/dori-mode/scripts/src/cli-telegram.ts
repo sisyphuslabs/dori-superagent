@@ -13,7 +13,7 @@ import type { DoriConfig } from "./config.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { forPane } from "./messenger/channel.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
-import { startReplyLoop } from "./messenger/reply-loop.ts";
+import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
 import {
   type Pending,
   note,
@@ -107,7 +107,7 @@ const drain = async (clock: Clock, stateDir: string, pollMs: number, owed: Reado
     }
     unreadable = 0;
     // Only this pass's messages: a stale pending file from a crashed run is not this run's to wait on.
-    if (!pending.some((p) => owed.has(p.messageId))) return;
+    if (!pending.some((p) => owed.has(keyOf(p)))) return;
     await clock.sleep(pollMs);
   }
 };
@@ -187,7 +187,9 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
           return undefined;
         });
         // Only a one-shot pass drains, so only it needs the ids; a daemon would grow this set forever.
-        if (taken !== undefined && oneShot) owed.add(taken);
+        // The room travels with the id: another chat's same-numbered message must never satisfy this. `messageId` is
+        // what `keyOf` builds from, and the pending entry keeps the chat as a string, so both sides match.
+        if (taken !== undefined && oneShot) owed.add(keyOf({ channel: String(i.chat), messageId: taken }));
       });
     },
     (m) => console.log(`WARN ${m}`.slice(0, 300)),
@@ -196,7 +198,7 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
   // is awaited, then the reply loop is left running until this pass's messages are answered. A pending entry kept from a
   // previous run is owed too — its answer may still be on its way — so its id joins the set before the loop is stopped.
   await chain;
-  for (const p of readPending(pendingPath(config.stateDir, "telegram"))) if (oneShot) owed.add(p.messageId);
+  for (const p of readPending(pendingPath(config.stateDir, "telegram"))) if (oneShot) owed.add(keyOf(p));
   await drain(clock, config.stateDir, deps.pollMs ?? 500, owed);
   replies.stop();
 };
