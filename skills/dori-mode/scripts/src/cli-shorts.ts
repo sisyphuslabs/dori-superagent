@@ -5,7 +5,7 @@ import { type Command, die } from "./cli-context.ts";
 import { configPath, fill } from "./config.ts";
 import { fetchHttp } from "./messenger/http.ts";
 import { Telegram, type TgTarget } from "./messenger/telegram.ts";
-import { askRef } from "./omo-provider.ts";
+import { askWithBackup, refsToAsk } from "./omo-provider.ts";
 import { realClock, run } from "./run.ts";
 import { jobId, parseScript, parseTopics, ShortsError, type ShortsConfig, topicsMessage } from "./shorts.ts";
 import { applySetting, parseTime, SettingError, settingsText, viewSettings } from "./shorts-settings.ts";
@@ -93,11 +93,8 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
       const picked: string[] = [];
       // Models are asked directly (omo-provider.ts): `omo -p` starts a whole agent, and this slot timed out on it (exit 124).
       if (titles.length > 0) {
-        const r = await askRef(
-          cfg.scriptModel ?? config.defaultModel,
-          trendPrompt(titles, cfg.interests ?? []),
-          TREND_MODEL_MS,
-        );
+        const refs = refsToAsk(cfg.scriptModel ?? config.defaultModel, config.backupModels);
+        const r = await askWithBackup(refs, trendPrompt(titles, cfg.interests ?? []), TREND_MODEL_MS);
         for (const word of parseHeadwords("text" in r ? r.text : "").sort(() => Math.random() - 0.5)) {
           if (picked.length >= 2) break;
           const page = await wikiPage(fetchHttp, word).catch(() => null);
@@ -130,10 +127,12 @@ const shorts: Command = async ({ positionals, opt, values, config }) => {
     if (sub === "wiki-script") {
       const [, title = die("wiki-script needs a title"), out = die("wiki-script needs an output path")] = positionals;
       const prompt = scriptPrompt(await wikiPage(fetchHttp, title));
+      // The default model and its config backups, in turn (omo-provider.ts): the default alone left no script.
       let last = "";
       for (let attempt = 0; attempt < 2; attempt++) {
         // 32k, like the briefing: a reasoning model thinks first, and a 16k allowance was spent thinking entirely.
-        const r = await askRef(cfg.scriptModel ?? config.defaultModel, prompt, 180_000, 32_000);
+        const refs = refsToAsk(cfg.scriptModel ?? config.defaultModel, config.backupModels);
+        const r = await askWithBackup(refs, prompt, 180_000, 32_000);
         try {
           if ("error" in r) throw new ShortsError(r.error);
           const json = extractJson(r.text);

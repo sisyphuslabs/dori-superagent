@@ -97,3 +97,34 @@ export const askRef = async (
   if ("error" in r) console.error(`MODEL_ASK_FAILED ${r.error}`);
   return r;
 };
+
+/**
+ * The refs to ask, in order: the ref, then config `backupModels` that some OmO provider can serve, without repeats.
+ * Asking only the ref left every slot that draws on `defaultModel` with nothing for weeks after kiro ran out
+ * (2026-12-06: `kiro answered 502` at 09:00, the shorts script gave up and no video was made), though a backup
+ * model answers at once.
+ */
+export const refsToAsk = (ref: string, backups: readonly string[], home = process.env["HOME"] ?? ""): string[] => {
+  const canAsk = (r: string): boolean => {
+    const m = splitModel(r);
+    return m !== undefined && provider(m.provider, home) !== undefined;
+  };
+  return [ref, ...backups].filter((r, i, all) => all.indexOf(r) === i && canAsk(r));
+};
+
+/** Asks each ref in turn and answers with the first text; if none has text, the first reason to fail. */
+export const askWithBackup = async (
+  refs: readonly string[],
+  prompt: string,
+  timeoutMs: number,
+  maxTokens = 16_000,
+  home = process.env["HOME"] ?? "",
+): Promise<Thought> => {
+  let first: { readonly error: string } | undefined;
+  for (const ref of refs) {
+    const r = await askRef(ref, prompt, timeoutMs, maxTokens, home);
+    if ("text" in r) return r;
+    first ??= r;
+  }
+  return first ?? { error: "no model to ask" };
+};
