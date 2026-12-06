@@ -182,6 +182,8 @@ fork PR 的 `pull_request` 工作流可能在等待维护者批准，或者启�
 
 `$DORI_HOME/config.json` 可以在 `hooks` 下指定 argv 模板：`onReady`、`onReport` 和 `onLost` 在对应事件发生时于后台运行（每个参数中的 `{key}`、`{text}` 和 `{evidence}` 会被填入），`reviewCommand` 可以替换内置的 reviewer，只要它打印同样的行首 `VERDICT: CLEAR` 或 `VERDICT: BLOCK` 行（允许行尾理由）或仅带强调的整行形式。`DORI_PROMPTS_DIR` 让 harness 使用你自己的提示词副本。
 
+push 前守卫(英文)：review 运行期间 `ops/hooks/pre-push` 拒绝任何 push；`install.sh` 把它装进克隆和 `liveRepo`，详见 [The pre-push guard](README.md#the-pre-push-guard)。
+
 ## 深入 Dori mode
 
 ### 路由

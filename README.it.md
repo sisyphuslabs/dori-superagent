@@ -182,6 +182,8 @@ Un workflow `pull_request` di una PR da fork può restare in attesa dell'approva
 
 `$DORI_HOME/config.json` può indicare template di argv sotto `hooks`: `onReady`, `onReport` e `onLost` girano in background quando avvengono quegli eventi (con `{key}`, `{text}` e `{evidence}` compilati argomento per argomento), e `reviewCommand` sostituisce il reviewer integrato purché stampi la stessa riga a colonna zero `VERDICT: CLEAR` o `VERDICT: BLOCK` (motivo dopo il valore ammesso) o la riga intera enfatizzata. `DORI_PROMPTS_DIR` indica all'harness le tue copie dei prompt.
 
+La guardia pre-push (in inglese): `ops/hooks/pre-push` rifiuta ogni push mentre un review è in corso; `install.sh` la installa nel clone e nel `liveRepo`, dettagli in [The pre-push guard](README.md#the-pre-push-guard).
+
 ## Dori mode in dettaglio
 
 ### Smistamento

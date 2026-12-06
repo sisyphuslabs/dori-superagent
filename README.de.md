@@ -182,6 +182,8 @@ Ein `pull_request`-Workflow eines Fork-PRs kann auf die Freigabe durch einen Mai
 
 `$DORI_HOME/config.json` kann unter `hooks` argv-Vorlagen nennen: `onReady`, `onReport` und `onLost` laufen im Hintergrund, wenn diese Ereignisse eintreten (mit `{key}`, `{text}` und `{evidence}` pro Argument eingesetzt), und `reviewCommand` ersetzt den eingebauten Reviewer, solange es dieselbe am Zeilenanfang stehende `VERDICT: CLEAR`- oder `VERDICT: BLOCK`-Zeile (Grund dahinter erlaubt) oder die hervorgehobene ganze Zeile ausgibt. `DORI_PROMPTS_DIR` verweist den Harness auf deine eigenen Kopien der Prompts.
 
+Die Wächter vor dem Push (Englisch): `ops/hooks/pre-push` lehnt jeden Push ab, solange ein Review läuft; `install.sh` installiert ihn für den Klon und für den `liveRepo`, Details unter [The pre-push guard](README.md#the-pre-push-guard).
+
 ## Dori mode im Detail
 
 ### Routing

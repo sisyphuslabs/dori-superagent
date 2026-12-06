@@ -76,5 +76,71 @@ fi
 mkdir -p "$HOME/.dori"
 [ -f "$HOME/.dori/config.json" ] || cp "$src/skills/dori-mode/references/config.example.json" "$HOME/.dori/config.json"
 
+# The pre-push guard travels with the code, not just this checkout: .git/hooks is outside version control, so a
+# re-clone, or another clone on another machine, would start with no guard at all. ops/hooks/install-hooks copies it
+# into $src always, and into the liveRepo the lanes push from (config.json) when that checkout is on this machine: lanes
+# work in its worktrees, whose pushes run that checkout's .git/hooks. The installer leaves a foreign hook alone and says
+# so; that is reported here without failing an install that otherwise worked.
+live=""
+live_problem=""
+# The store root is $DORI_HOME when set (src/store.ts), else ~/.dori.
+config="${DORI_HOME:-$HOME/.dori}/config.json"
+if [ -f "$config" ]; then
+  live=$(KEY="$config" bun -e 'try { const c = JSON.parse(await Bun.file(process.env.KEY).text()); if (typeof c.liveRepo === "string") console.log(c.liveRepo) } catch {}' 2>/dev/null || true)
+  # The harness reads liveRepo the same way (src/live-repo.ts): a leading "~/" is $HOME. A relative path is refused
+  # rather than guessed: the harness resolves it against its own cwd, which this script cannot know.
+  case "$live" in
+    "~/") live="$HOME/" ;;
+    "~/"*) live="$HOME/${live#\~/}" ;;
+    ""|/*) ;;
+    *) live_problem="liveRepo $live is a relative path, and this script will not guess the directory it is relative to (the harness resolves it against its own cwd). Write it absolute (or ~/...)" ;;
+  esac
+fi
+if [ -n "$live_problem" ]; then
+  echo "Pre-push guard: NOT installed in liveRepo. $live_problem; install.sh left it unguarded: its worktrees push from its .git/hooks. Fix $config and run install.sh again." >&2
+  live=""
+fi
+if [ ! -x "$src/ops/hooks/install-hooks" ]; then
+  # A fresh clone always ships ops/hooks. One that does not came from before the guard existed (a fork, a maintenance
+  # branch, or DORI_NO_PULL=1 over an older checkout), which is a state to explain rather than the corruption the
+  # generic message would suggest.
+  echo "The pre-push guard was not installed: $src/ops/hooks/install-hooks is missing or not executable." >&2
+  echo " This checkout does not ship ops/hooks, so it is older than the guard. Pull it and run install.sh again." >&2
+  exit 1
+fi
+# Each root is installed on its own, for the same reason: a foreign hook in one checkout must not keep the others
+# unguarded. A root that fails (a foreign pre-push hook in the way) is named as it fails, the roots that were written
+# are said to have been written, and the summary at the end never claims a failed root. A failure here does not fail an
+# install that otherwise worked: the operator removes or renames that hook and runs the installer again.
+not_installed=""
+guarded=""
+# An array, expanded word by word only when set: an unquoted $live would let the shell split a liveRepo with a space
+# ("My Projects") into two roots, and glob a liveRepo holding * against whatever happens to be in the installer's cwd.
+# Both would install into the wrong checkout, or report the right one as not a git checkout.
+roots=("$src")
+[ -n "$live" ] && roots+=("$live")
+for root in "${roots[@]}"; do
+  [ "$root" = "$src" ] || [ -e "$root/.git" ] || continue
+  if hooks_err=$(bash "$src/ops/hooks/install-hooks" "$root" 2>&1 >/dev/null); then
+    guarded="$guarded $root"
+    continue
+  fi
+  not_installed="$not_installed $root"
+  echo "The pre-push guard was not installed in $root: $hooks_err" >&2
+done
+if [ -n "$not_installed" ]; then
+  echo " A pre-push hook this project did not write is left alone rather than replaced. Remove or rename it and run:" >&2
+  echo " bash '$src/ops/hooks/install-hooks'$not_installed" >&2
+fi
+if [ -n "$live" ] && [ ! -e "$live/.git" ]; then
+  echo "Pre-push guard: liveRepo $live is not a git checkout, so it has no guard to install.$([ -n "$guarded" ] && echo " Installed in:$guarded")" >&2
+elif [ -n "$not_installed" ]; then
+  echo "Pre-push guard: NOT installed in:$not_installed (see above).$([ -n "$guarded" ] && echo " Installed in:$guarded")" >&2
+elif [ -n "$live" ]; then
+  echo "Pre-push guard: installed in $src and in liveRepo $live."
+else
+  echo "Pre-push guard: installed in $src. Once config.json names liveRepo, run install.sh again (or bash '$src/ops/hooks/install-hooks' '<liveRepo>') so the lanes' pushes are covered too."
+fi
+
 echo "Installed. Skill: $skills/dori-mode  CLI: dori  Config: ~/.dori/config.json  Doriterm: $doriterm"
 echo "Next: edit ~/.dori/config.json, then tell your agent: Dori mode"

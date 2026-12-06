@@ -37,6 +37,12 @@ function setup() {
   const cli = "skills/dori-mode/scripts/src/cli.ts";
   mkdirSync(join(upstream, "skills/dori-mode/scripts/src"), { recursive: true });
   mkdirSync(join(upstream, "skills/dori-mode/references"), { recursive: true });
+  // Every fixture upstream ships the guard: install.sh now fails an install whose checkout cannot install it (the
+  // guard-aware cases live in install-hooks.test.ts).
+  mkdirSync(join(upstream, "ops/hooks"), { recursive: true });
+  for (const name of ["pre-push", "install-hooks"]) {
+    writeFileSync(join(upstream, "ops/hooks", name), readFileSync(join(realHooks, name)), { mode: 0o755 });
+  }
   writeFileSync(join(upstream, cli), "v1\n");
   writeFileSync(join(upstream, "skills/dori-mode/references/config.example.json"), "{}\n");
   git(upstream, "init", "-q", "-b", "main");
@@ -80,6 +86,7 @@ function setup() {
   };
   return { root, upstream, src, home, bin, cli, upstreamCommit, install, installerRuns };
 }
+const realHooks = resolve(import.meta.dir, "../ops/hooks");
 
 test("a second install over a clean checkout pulls upstream", () => {
   // Given an installed checkout and a newer upstream commit.

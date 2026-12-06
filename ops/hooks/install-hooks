@@ -1,0 +1,61 @@
+#!/bin/bash
+# Installs this repository's tracked git hooks into its own .git/hooks, so every clone gets the same guard.
+#
+# Usage: ops/hooks/install-hooks [repo-root ...]   (default: the repository this script lives in)
+#
+# .git/hooks is outside version control: a fresh clone, another clone or another machine started with no pre-push guard
+# at all. Keeping the body in ops/hooks/ and copying it here at install time is what makes the guard travel with the
+# code. A hook already in place is replaced when it is this file (same bytes) or an earlier version of this same guard;
+# anything else is reported and left alone rather than silently overwritten.
+#
+# Several roots install into each one's own hooks dir (their worktrees share it). Every root is attempted even when an
+# earlier one fails: the failing roots are named as they fail, the installs that worked are said to have worked, and the
+# exit is 1 if any root failed.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+roots=("$@")
+[ ${#roots[@]} -gt 0 ] || roots=("$(cd "$here/../.." && pwd)")
+
+failed=()
+for root in "${roots[@]}"; do
+  if [ ! -d "$root/.git" ] && [ ! -f "$root/.git" ]; then
+    echo "install-hooks: $root is not a git checkout; no guard there" >&2
+    failed+=("$root")
+    continue
+  fi
+
+  # --git-path answers relative for the main checkout and absolute inside a worktree (where .git is a file), so an
+  # absolute answer must not be prefixed with the root again.
+  hooks_dir="$(git -C "$root" rev-parse --git-path hooks)"
+  case "$hooks_dir" in /*) dest_dir="$hooks_dir" ;; *) dest_dir="$root/$hooks_dir" ;; esac
+  mkdir -p "$dest_dir"
+  dest="$dest_dir/pre-push"
+
+  # An earlier version of this guard lives only in .git/hooks on the machines this runs on, and an upgrade there must
+  # replace it; the README's absolute install path re-runs this over such a checkout. A hook is ours when it carries this
+  # guard's header, or the legacy 2026-12-04 guard line: that copy opened with
+  # `if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then` followed by an `exit 0`. The legacy form is the pair, not
+  # the test alone: a foreign hook that only mentions the variable in a warning, or in a test that continues instead of
+  # returning, is not ours, and replacing it unguarded would hide their guard. Anything else is left alone.
+  ours() {
+    grep -qF -e '# dori pre-push guard' "$dest" && return 0
+    # The legacy guard is that if line followed by an exit 0; anything else after the if is not this guard.
+    LEGACY='if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then'
+    grep -qxF -e "$LEGACY" "$dest" && grep -A1 -xF -e "$LEGACY" "$dest" | grep -qE '^[[:space:]]*exit 0' && return 0
+  }
+  if [ -f "$dest" ] && ! cmp -s "$here/pre-push" "$dest" && ! ours; then
+    echo "install-hooks: $dest exists and is not this guard; leaving it alone" >&2
+    failed+=("$root")
+    continue
+  fi
+
+  cp "$here/pre-push" "$dest"
+  chmod +x "$dest"
+  echo "install-hooks: wrote $dest"
+done
+
+[ ${#failed[@]} -eq 0 ] && exit 0
+# A one-line machine-readable tail, so a caller reads the outcome instead of re-parsing each root's message.
+echo "install-hooks: failed in ${#failed[@]} of ${#roots[@]} roots: ${failed[*]}" >&2
+exit 1

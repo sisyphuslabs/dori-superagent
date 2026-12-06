@@ -1,0 +1,127 @@
+#!/bin/bash
+# dori pre-push guard. Refuses any push while `dori review` is running.
+#
+# On 2026-12-04 I moved a PR head twice while its review was in flight, and each time the running review was thrown
+# away. I then narrowed this guard to "the branch under review", and the lead corrected that too: he reviews serially, so
+# while any review runs NO lane pushes ("#19 재리뷰가 도는 동안에는 #18 브랜치도 push 하지 마라"). A push during that
+# window either moves the reviewed head or changes what he is looking at.
+#
+# The body lives here, in the repository, and ops/hooks/install-hooks puts it at .git/hooks/pre-push of every repository
+# it is run in: the install clone, and the liveRepo the lanes push from. The earlier copy lived only in one .git/hooks,
+# which is outside version control: a re-clone, another clone or another machine had no guard at all. That earlier copy
+# opened with the header line below, so install-hooks accepts a file that starts with it as an older guard of ours.
+#
+# DORI_ALLOW_PUSH_DURING_REVIEW=1 overrides this when the operator knows the review is already spent. The override is
+# never silent: it says on stderr that it fired, so a habit of passing it stays visible instead of quietly disabling
+# the guard. It is decided before ps runs, though, and a ps that answers would have retired the skip record below: the
+# override does it here, so a spent review does not leave a failure cached as if this push had seen it.
+ps_cache="$(git rev-parse --git-path pre-push-ps-warning 2>/dev/null)"
+if [ "${DORI_ALLOW_PUSH_DURING_REVIEW:-}" = "1" ]; then
+  [ -n "$ps_cache" ] && rm -f "$ps_cache" 2>/dev/null
+  echo "pre-push: DORI_ALLOW_PUSH_DURING_REVIEW=1 — the review guard is off for this push." >&2
+  exit 0
+fi
+
+# A review is any dori invocation whose `review` subcommand follows a dori entry point: `bin/dori.js` (the bundle),
+# `<repo>/src/cli.ts`, or the global `dori`. Matching the script name alone missed two of those three shapes, so the
+# guard matches argv order instead: the first bare token after an entry point is `review` once every flag and its value
+# is skipped (the CLI boolean flags take none; see src/cli-args.ts), and a later argument is the `owner/repo#N` every
+# review names. That keeps `review --help` and prose that merely contains the word from blocking an unrelated push, and it
+# does not matter how the process was launched (`bun`, `bun run`, `bun --smol`, `bunx`, `timeout 600`, a shell wrapper) or
+# where the flags sit (`dori --model opus review o/r#1`). The shape of the command decides the rest: the CLI runs the first
+# positional, so a PR before `review` is not a review, and `--help` anywhere prints the usage instead.
+#
+# -ww because ps truncates long command lines to the terminal width, and a review under an absolute path is exactly
+# that long case. A ps that cannot run (a flag dialect it rejects, or no ps on PATH) leaves the guard blind. It still
+# lets the push through, because a guard that blocks every push whenever ps breaks is worse, but the skip is never
+# silent: the push says on stderr that the guard did not run. That failure is cached, though, which leaves the guard
+# blind on that platform; so the first time this checkout runs on it, it also says on stderr that the platform is the
+# limit rather than this push: a busybox ps that rejects -eo never answers, and the only way to see reviews is to fix
+# the ps. On a host where ps works the line never appears. The same failure (the same ps message) is not repeated on
+# every push within a day, and never for longer than a day; .git/pre-push-ps-warning records when it was last said.
+# A cache that cannot be written only means the next push says it again.
+ps_out=$(ps -eo pid=,etime=,args= -ww 2>/dev/null) || {
+  invalid=$(ps invalid-flag-for-dori-pre-push 2>&1 | sed -e 's/^ps: *//' -e 's/pid [0-9][0-9]*: *//' | head -1 | tr -d '\n')
+  now=$(date +%s)
+  last_epoch=""
+  last_cause=""
+  [ -n "$ps_cache" ] && [ -f "$ps_cache" ] && read -r last_epoch last_cause <"$ps_cache" 2>/dev/null || true
+  if [ -n "$last_epoch" ] && [ "$last_epoch" -gt $((now - 86400)) ] 2>/dev/null && [ "${last_cause:-}" = "$invalid" ]; then
+    exit 0
+  fi
+  [ -n "$ps_cache" ] && [ ! -f "$ps_cache" ] &&
+    echo "pre-push: this checkout ps cannot read the process table, so the review guard cannot see a review here; it lets every push through. A ps that takes -eo pid=,etime=,args= -ww (procps or BSD) restores the guard." >&2
+  [ -n "$ps_cache" ] && printf '%s %s\n' "$now" "$invalid" >"$ps_cache" 2>/dev/null
+  echo "pre-push: could not read the process table; the review guard did not run${invalid:+ ($invalid)}" >&2
+  exit 0
+}
+# A ps that answers again retires a recorded skip: the next failure is a new one and is said afresh.
+[ -n "$ps_cache" ] && rm -f "$ps_cache" 2>/dev/null
+
+# The CLI boolean flags, in their one order, read from the block in src/cli-args.ts rather than copied here, so a flag
+# added there cannot turn into one this matcher takes a value for. Read from the checkout this hook lives in, whatever
+# the caller cwd. A missing bun leaves this empty, and the matcher then skips values positionally.
+booleans=$(cd "$(dirname "$0")/../.." && "${BUN:-bun}" -e 'import("./src/cli-args.ts").then((m) => console.log([...m.BOOLEAN_FLAGS].join(" ")))' 2>/dev/null)
+# git hands a hook PATH=/usr/bin:/bin, where bun (usually ~/.bun/bin) is not; a checkout without bun reads empty. An
+# empty list is not a smaller list: with no boolean known, the matcher gives every flag a value, so `--force review`
+# looks like a flag and its value and the real review at `review` walks through. So a run that got no list says so on
+# stderr (the same never-silent rule as a ps that cannot run), and the matcher reads the same BOOLEAN_FLAGS from the
+# block in src/cli-args.ts below. This is the one copy of that list such a hook can have: bun is what avoids it, and
+# here there is no bun. test/hooks-prepush.test.ts runs without bun on PATH and fails if either list drifts.
+if [ -z "$booleans" ]; then
+  echo "pre-push: no list from bun (not on PATH here; set BUN or put bun on PATH), so the review matcher reads its built-in copy of the CLI boolean flags." >&2
+  booleans="once force dry-run to-shell all resume reopen help"
+fi
+
+# The matcher prints the line it accepted, then the line field number for the PR argument, then exits. `review` is
+# any bare token after the entry point (flags and their values skipped, exactly as src/cli-args.ts collects positionals),
+# and the PR is the first `owner/repo#N` token after it. A wrapper that quotes the whole command as one argument
+# (`sh -c "dori review o/r#1"`) still escapes it.
+running=$(printf '%s\n' "$ps_out" | awk -v booleans="$booleans" '
+  BEGIN { n = split(booleans, b, " "); for (k = 1; k <= n; k++) if (b[k] != "") bool[b[k]] = 1 }
+  /[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#[0-9]+/ {
+    for (i = 3; i < NF; i++) {
+      if ($i !~ /(^|\/)(cli\.ts|dori\.js|dori)$/) continue
+      # A flag before `review` takes the next token as its value unless it is one of the CLI boolean flags, so
+      # `dori --model opus review o/r#1` and `dori --brief X review o/r#1` both reach the subcommand.
+      j = i + 1
+      while (j <= NF && $j ~ /^-/) {
+        nm = $j
+        sub(/^-+/, "", nm)
+        sub(/=.*/, "", nm)
+        if (($j ~ /=/) || (nm in bool)) j += 1
+        else j += 2
+      }
+      if ($j != "review") continue
+      # --help stops the CLI at its usage before any review starts, wherever it sits (`--help`, or the boolean
+      # `--help=yes` the CLI splits into the flag and its value). A `--help=yes` line names its PR like any other, so
+      # only a bare --help ends here, and the line is skipped.
+      for (k = i + 1; k <= NF; k++) if ($k ~ /^-{1,2}help(=|$)/ && $k !~ /=/) next
+      at = 0
+      for (k = j + 1; k <= NF; k++) if ($k ~ /#[0-9]+$/) { at = k; break }
+      print $0
+      print at
+      exit
+    }
+  }')
+[ -z "$running" ] && exit 0
+
+pid=$(echo "$running" | awk 'NR == 1 { print $1 }')
+etime=$(echo "$running" | awk 'NR == 1 { print $2 }')
+at=$(echo "$running" | awk 'NR == 2')
+pr=$(echo "$running" | awk -v at="$at" 'NR == 1 { if (at > 0) print $at }')
+[ -z "$pr" ] && pr="(PR not named on the command line)"
+
+cat >&2 <<MSG
+
+push blocked: a review is running (${pr}), pid $pid, ${etime} elapsed.
+
+A review reads the head it started on, and the lead reviews one at a time: a push now either moves that head and throws
+the review away (twice on 2026-12-04), or changes a branch out from under the sequence he is working through. Wait for
+the verdict.
+
+If that review is already spent and you know it, re-run with:
+  DORI_ALLOW_PUSH_DURING_REVIEW=1 git push ...
+
+MSG
+exit 1

@@ -182,6 +182,8 @@ hcにはワークスペースもタブもありません。Doriはセッショ�
 
 `$DORI_HOME/config.json` の `hooks` 以下に、argvテンプレートを指定できます。`onReady`、`onReport`、`onLost` はそれぞれのイベントでバックグラウンド実行され、引数ごとに `{key}`、`{text}`、`{evidence}` が埋め込まれます。`reviewCommand` は、同じ行頭の `VERDICT: CLEAR` または `VERDICT: BLOCK` 行（行末の理由可）、または強調で包んだ整行を出力する限り、組み込みのレビュアーの代わりになります。`DORI_PROMPTS_DIR` を使うと、ハーネスが自分用にコピーしたプロンプトを使うようになります。
 
+push 前ガード(英語): review が動いている間は `ops/hooks/pre-push` がどの push も拒否します。`install.sh` がクローンと `liveRepo` の両方に入れます。詳細は [The pre-push guard](README.md#the-pre-push-guard)。
+
 ## Dori modeの詳細
 
 ### 振り分け
