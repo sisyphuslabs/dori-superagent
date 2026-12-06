@@ -30,3 +30,34 @@ export const addHandled = (file: string, ids: readonly string[]): void => {
   writeFileSync(tmp, JSON.stringify(kept));
   renameSync(tmp, file);
 };
+
+/**
+ * One pass's new keys. `addHandled` rewrites the whole file, so recording per message multiplied the cost of a
+ * reject-heavy room (many bots) by the number of refused posts (2026-12-05, PR #19 review LOW). `take` answers whether
+ * a key is new — the caller prints its line once — and `flush` writes the pass's keys in one go. A write failure goes to
+ * `onFail` rather than throwing: the pass is already closing, and the keys stay in memory either way.
+ */
+export const passKeys = (
+  known: Set<string>,
+): { take: (key: string) => boolean; flush: (file: string, onFail: (why: string) => void) => void } => {
+  let fresh: string[] = [];
+  return {
+    take: (key: string): boolean => {
+      if (known.has(key)) return false;
+      known.add(key);
+      fresh.push(key);
+      return true;
+    },
+    flush: (file: string, onFail: (why: string) => void): void => {
+      const ids = fresh;
+      fresh = [];
+      // A pass that recorded nothing must not touch the file at all: reading it is not free either.
+      if (ids.length === 0) return;
+      try {
+        addHandled(file, ids);
+      } catch (e) {
+        onFail(String((e as Error).message ?? e));
+      }
+    },
+  };
+};

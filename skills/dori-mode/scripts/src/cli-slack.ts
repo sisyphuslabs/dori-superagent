@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 
 import type { DoriConfig } from "./config.ts";
 import { forPane } from "./messenger/channel.ts";
-import { addHandled, readHandled } from "./messenger/handled-set.ts";
+import { passKeys, readHandled } from "./messenger/handled-set.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
 import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
 import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
@@ -152,7 +152,8 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   let chain: Promise<void> = Promise.resolve();
   const owed = new Set<string>();
   const bound = pollMs * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
-  const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
+  const handledFile = join(config.stateDir, "slack-handled.json");
+  const handled = deps.handled ?? readHandled(handledFile);
   const gate = deps.ownerGate;
   let stopped = false;
   void deps.until?.then(() => {
@@ -161,6 +162,7 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   try {
     do {
       if (stopped) break;
+      const recorded = passKeys(handled);
       try {
         for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
           const head = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
@@ -172,10 +174,7 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
           // (2026-11-17 상디). `refuseAll` takes nothing. A refused post is logged, recorded, and not worth a router pass.
           if (gate.refuseAll === true || i.bot === true || (gate.ownerId !== undefined && i.user !== gate.ownerId)) {
             log(head);
-            if (!handled.has(`${i.channel}:${i.ts}`)) {
-              handled.add(`${i.channel}:${i.ts}`);
-              addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
-            }
+            recorded.take(`${i.channel}:${i.ts}`);
             continue;
           }
           const line = head + routeTag(adaptSlack(i).message, routerOptionsFromEnv(env));
@@ -186,21 +185,15 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
                 note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
                 return undefined;
               });
-              // A refused hand-over (a draft in the pane, no agent) is an ordinary state, and the poll has already advanced
-              // the ledger: without this the message would reach nobody at all. The line is printed ONCE and then recorded
-              // like a taken message, for both sources: the lead can still answer it with `dori send`, and the room is not
-              // re-printed every minute until Slack stops calling it unread.
+              // A refused hand-over (draft in the pane, no agent) is ordinary, and the poll has advanced the ledger:
+              // without this the message reaches nobody. The line is printed ONCE and then recorded like a taken message,
+              // for both sources: the lead can still answer it with `dori send`, and the room is not reprinted each minute.
               if (taken === undefined) {
-                if (!handled.has(`${i.channel}:${i.ts}`)) {
-                  print(line);
-                  handled.add(`${i.channel}:${i.ts}`);
-                  addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
-                }
+                if (recorded.take(`${i.channel}:${i.ts}`)) print(line);
               } else {
                 owed.add(keyOf({ channel: String(i.channel), messageId: taken }));
-                // Persisted so the next pass, and a restarted receiver, do not hand the same message over again.
-                handled.add(`${i.channel}:${i.ts}`);
-                addHandled(join(config.stateDir, "slack-handled.json"), [`${i.channel}:${i.ts}`]);
+                // Persisted at the end of the pass, so a restarted receiver does not hand the same message over again.
+                recorded.take(`${i.channel}:${i.ts}`);
               }
             })
             .catch((e) => note(config.stateDir, `hand-over chain failed: ${String(e)}`, "slack"));
@@ -213,6 +206,13 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
         const why = String((e as Error).message ?? e);
         warn(`slack inbound pass failed: ${why}`);
         note(config.stateDir, `slack inbound pass failed: ${why}`, "slack");
+      } finally {
+        // In the pass's `finally`, so a pass that throws part-way still keeps what it recorded: dropping it would
+        // re-answer those messages after a restart.
+        recorded.flush(handledFile, (why) => {
+          warn(`slack handled-file write failed: ${why}`);
+          note(config.stateDir, `slack handled-file write failed: ${why}`, "slack");
+        });
       }
       if (minutes > 0) {
         // The wait between passes must yield to a stop, or a watcher told to end sits in a minute-long sleep first.
