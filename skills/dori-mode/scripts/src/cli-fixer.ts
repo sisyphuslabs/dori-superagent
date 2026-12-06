@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { decideFix, pendingFixes } from "./cli-fixer-decide.ts";
+import { decideFix, pendingFixes, startDeploy } from "./cli-fixer-decide.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 import {
@@ -187,8 +187,15 @@ const fixer: Command = async (ctx) => {
     for (const p of pendingFixes(ctx.config)) console.log(`FIX_PENDING ${p.key} ${JSON.stringify(p.result)}`);
     return;
   }
-  if ((sub === "go" || sub === "drop") && key)
-    return void console.log((await decideFix(ctx.config, key, sub === "go")).line);
+  // `--force` is the deploy's flag; here it would silently do nothing, so it is refused.
+  if (ctx.values["force"] !== undefined)
+    die("--force belongs to deploy: after the merge run dori-skill deploy --background --force");
+  if ((sub === "go" || sub === "drop") && key) {
+    const r = await decideFix(ctx.config, key, sub === "go");
+    console.log(r.line);
+    if (r.deploy) await startDeploy(ctx.config, `${key} 합쳐짐`);
+    return;
+  }
   die("usage: fixer [--dry-run] | fixer pending | fixer go|drop <key>");
 };
 

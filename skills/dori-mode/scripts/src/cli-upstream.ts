@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import type { IncidentsConfig } from "./cli-incidents.ts";
 import { type Command, die } from "./cli-context.ts";
 import { fill } from "./config.ts";
+import { cfgOf } from "./fixer-places.ts";
 import { run } from "./run.ts";
 import { type SyncResult, syncBrief, syncKey, syncMessage } from "./upstream.ts";
 
@@ -64,6 +65,21 @@ const sync = async (branch: string, upstream: string, push: string): Promise<Syn
   }
 };
 
+/**
+ * The owner said yes: the tested sync branch goes to the deploy branch on the remote, and the deploy gate takes it into
+ * the live checkout (fast-forward, restart, the live check, a rollback if it fails). Never a bare merge here.
+ */
+export const applyUpstream = async (key: string, push: string, branch: string, runner = run): Promise<string> => {
+  const pushed = await runner(["git", "-C", REPO, "push", "-q", push, `${key}:${branch}`]);
+  if (pushed.code !== 0) return `UPSTREAM_APPLY_FAILED ${pushed.err.slice(0, 200)}`;
+  const started = await runner([process.execPath, join(import.meta.dir, "cli.ts"), "deploy", "--background"], {
+    timeoutMs: 30_000,
+  });
+  return started.code === 0
+    ? `UPSTREAM_APPLIED ${key} -> ${push}/${branch}; deploy started (결과는 도리방으로)`
+    : `UPSTREAM_PUSHED ${key} -> ${push}/${branch}; deploy did not start: run dori-skill deploy --background`;
+};
+
 const upstream: Command = async ({ positionals, values, config }) => {
   const cfg = (config as { upstream?: UpstreamConfig }).upstream ?? {};
   const branch = cfg.branch ?? "discord-lane-answer";
@@ -74,10 +90,12 @@ const upstream: Command = async ({ positionals, values, config }) => {
     const key = positionals[1] ?? die("apply needs the sync branch (upstream-xxxxxxxx)");
     const cur = (await run(["git", "-C", REPO, "branch", "--show-current"])).out.trim();
     if (cur !== branch) die(`the live checkout is on ${cur}, not ${branch}`);
-    const ff = await run(["git", "-C", REPO, "merge", "--ff-only", key]);
-    if (ff.code !== 0) die(`UPSTREAM_APPLY_FAILED ${ff.err.slice(0, 200)}`);
-    await run(["git", "-C", REPO, "push", "-q", push, branch]);
-    return void console.log(`UPSTREAM_APPLIED ${key} -> ${branch} (restart long-running services to load it)`);
+    // Push to the branch and remote the deploy gate watches, or the deploy would find "nothing new".
+    const fx = cfgOf(config);
+    const out = await applyUpstream(key, fx.remote, fx.branch);
+    console.log(out);
+    if (!out.startsWith("UPSTREAM_APPLIED")) process.exitCode = 1;
+    return;
   }
   const r = await sync(branch, up, push);
   console.log(

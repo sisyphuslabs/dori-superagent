@@ -21,7 +21,7 @@ import { keepSealed, parseSealed } from "./mac-password.ts";
 import { decidePending, enqueue, markSolved, newId, stopPath } from "./mac-jobs.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
-import { decideFix } from "./cli-fixer-decide.ts";
+import { decideFix, startDeploy } from "./cli-fixer-decide.ts";
 import { parseFixPress } from "./fixer.ts";
 import { run } from "./run.ts";
 
@@ -101,8 +101,13 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
       console.log(`DORICHAT_FIX ${fp.action} ${fp.key} done=${r.done}`);
       // The owner's answer goes first: clearing the buttons is cosmetic, and a message Telegram refuses to edit
       // (older than 48 hours, or deleted) must not cost them the line they are waiting for.
-      await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line);
-      if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
+      try {
+        await tg.send({ chatId: cq.message?.chat.id ?? cfg.chatId ?? 0 }, r.line);
+        if (r.done && cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
+      } finally {
+        // Last, and even if Telegram refused the line: the merge already landed, and the deploy restarts this listener.
+        if (r.deploy) await startDeploy(config, `${fp.key} 합쳐짐`);
+      }
       return;
     }
     const mp = parseMacPress(cq.data);

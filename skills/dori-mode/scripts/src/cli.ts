@@ -16,6 +16,7 @@ import { fixerCommands } from "./cli-fixer.ts";
 import { macCommands } from "./cli-mac.ts";
 import { browserCommands } from "./cli-browser.ts";
 import { connectCommands } from "./cli-connect.ts";
+import { evalCommands } from "./cli-eval.ts";
 import { notifyCommands } from "./cli-notify.ts";
 import { routeCommands } from "./cli-route.ts";
 import { shortsCommands } from "./cli-shorts.ts";
@@ -102,6 +103,9 @@ const USAGE = `dori <command> [options]
   connect list | <service>             원격 MCP 연결: mcp.json 에 넣고, 도리방 [연결] 버튼 → 서비스 로그인·허용 →
                                        도리톡 Worker 콜백 → auth-complete → 도구가 올라왔는지 확인 (폰·맥 어디서든)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
+  eval [--only A,B]                    live regression check: 디코도리·도리톡·도리 손·맥손 머리 asked for real
+  deploy [--background] [--force] [--no-eval]
+                                       take the deploy branch into the live checkout only if eval passes, else roll back
   dorichat                             도리방 listener: approval button presses and the owner's text -> lead inbox
   fixer [--dry-run] | fixer pending | fixer go|drop <key>
                                        nightly: open one lane for a fault of Dori's own (or a hunted issue); the morning
@@ -181,6 +185,10 @@ const flags = parseArgs({
     submit: { type: "boolean" },
     "wait-min": { type: "string" },
     "no-room": { type: "boolean" },
+    only: { type: "string" },
+    force: { type: "boolean" },
+    "no-eval": { type: "boolean" },
+    background: { type: "boolean" },
   },
 });
 
@@ -203,6 +211,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...macCommands,
   ...browserCommands,
   ...connectCommands,
+  ...evalCommands,
   ...fixerCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;

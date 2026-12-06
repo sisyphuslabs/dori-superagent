@@ -26,11 +26,13 @@ export const harnessOf = (config: DoriConfig): readonly string[] =>
   (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness ?? die("no incidents.harness");
 export const cfgOf = (config: DoriConfig) => {
   const c = (config as { fixer?: FixerConfig }).fixer ?? {};
+  // The deploy gate reads `liveRepo`/`deployBranch`; the fixer names the same checkout first by those keys.
+  const top = config as { liveRepo?: string; deployBranch?: string };
   const home = dirname(config.stateDir);
   return {
-    live: c.live ?? join(process.env["HOME"] ?? "", "dori-superagent"),
+    live: top.liveRepo ?? c.live ?? join(process.env["HOME"] ?? "", "dori-superagent"),
     remote: c.remote ?? "mine",
-    branch: c.branch ?? "discord-lane-answer",
+    branch: top.deployBranch ?? c.branch ?? "discord-lane-answer",
     repo: c.repo ?? "vpffl5854-alt/dori-superagent",
     huntClone: c.huntClone ?? join(home, "workspace", "hunt", "bun", "src"),
     budgetMin: c.budgetMin ?? 45,
