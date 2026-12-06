@@ -4,6 +4,7 @@
  * two lines and the second named a cause that had not happened.
  */
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runTelegramInbound } from "../src/cli-telegram.ts";
@@ -115,4 +116,10 @@ test("a refused hand-over still prints its own single WARN", () =>
     );
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("was not handed over");
+    // One refusal, one record: the cause `handOver` wrote, not a second line naming the same event in other words.
+    const logged = readFileSync(join(stateDir, "telegram-replies.log"), "utf8")
+      .split("\n")
+      .filter((l) => l.includes("not handed over"));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("the lane did not take 77");
   }));

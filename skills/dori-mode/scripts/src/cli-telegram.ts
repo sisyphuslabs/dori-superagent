@@ -155,6 +155,9 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
         // already advanced, so the message never comes again — so each prints exactly one WARN naming its own cause.
         // They must not collapse into one `undefined`: a catch that returned undefined fell through to the refusal branch
         // and printed two lines for one exception, the second naming a cause that had not happened.
+        //
+        // The log file records the event once, in the same place whichever cause it was: `handOver` has already noted why
+        // it said no, and a second `note` here named the same refusal as a new event in different words.
         const outcome: { readonly id?: string } | { readonly thrown: true } | { readonly refused: true } =
           await handOver(deps, replies, i, rts).then(
             (id) => (id === undefined ? { refused: true as const } : { id }),
@@ -165,7 +168,6 @@ export const runTelegramInbound = async (deps: TelegramInboundDeps, minutes: num
             },
           );
         if ("refused" in outcome) {
-          note(config.stateDir, `the pane refused ${i.updateId}; not handed over`, "telegram");
           console.log(
             `WARN telegram ${i.updateId} was not handed over (pane busy or no session log); it will not be retried`.slice(
               0,
