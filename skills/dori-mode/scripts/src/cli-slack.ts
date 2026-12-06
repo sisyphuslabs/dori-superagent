@@ -8,21 +8,17 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { DoriConfig } from "./config.ts";
-import { forPane } from "./messenger/channel.ts";
-import { passKeys, readHandled } from "./messenger/handled-set.ts";
+import { readHandled } from "./messenger/handled-set.ts";
 import { type Http, fetchHttp } from "./messenger/http.ts";
-import { sessionPathForPaneWhenReady } from "./messenger/pane.ts";
-import { keyOf, startReplyLoop } from "./messenger/reply-loop.ts";
-import { note, pendingPath, pruneDeadPending, readPendingStrict } from "./messenger/room-state.ts";
+import { note, pruneDeadPending } from "./messenger/room-state.ts";
 import { Slack, type SlackAuth } from "./messenger/slack.ts";
 import { slackChannel } from "./messenger/slack-channel.ts";
 import { type OwnerGate, slackIdentity } from "./messenger/slack-identity.ts";
-import { type Inbound, pollSlackInbound } from "./messenger/slack-inbound.ts";
+import { startReplyLoop } from "./messenger/reply-loop.ts";
+import { runSlackPass } from "./messenger/slack-pass.ts";
 import type { ThreadLedger } from "./messenger/thread-ledger.ts";
-import { adaptSlack } from "./messenger/unified.ts";
-import { routerOptionsFromEnv, routeTag } from "./router.ts";
-import type { Clock, Runner } from "./run.ts";
 import { runtimesOf } from "./run.ts";
+import type { Clock, Runner } from "./run.ts";
 
 /**
  * How long one pass waits for the answers it is owed, in poll periods. A loop pass waits a few: its reply loop keeps
@@ -54,66 +50,6 @@ export type SlackInboundDeps = {
   readonly until?: Promise<void>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly die: (message: string) => never;
-};
-
-const idOf = (i: Inbound): string => i.ts || `${i.channel}:${i.threadTs ?? "-"}`;
-
-const handOver = async (
-  deps: SlackInboundDeps,
-  replies: ReturnType<typeof startReplyLoop>,
-  i: Inbound,
-  rts: ReturnType<typeof runtimesOf>,
-): Promise<string | undefined> => {
-  const sessionLog = await sessionPathForPaneWhenReady(deps.config, rts);
-  if (!sessionLog) {
-    note(deps.config.stateDir, `no session log for the room's pane; ${i.channel}/${i.ts} not handed over`, "slack");
-    return undefined;
-  }
-  const messageId = idOf(i);
-  const taken = await replies.enqueue(
-    {
-      platform: "slack",
-      room: i.channel,
-      messageId,
-      ...(i.threadTs === undefined ? {} : { thread: i.threadTs }),
-      author: i.user ?? "",
-      text: forPane(i.text ?? ""),
-    },
-    sessionLog,
-  );
-  if (!taken) {
-    note(deps.config.stateDir, `the lane did not take ${messageId}; not handed over`, "slack");
-    return undefined;
-  }
-  return messageId;
-};
-
-/**
- * `owed` is cleared before the wait: an id left unanswered by one pass would otherwise be pending forever, and every
- * later pass would block for the whole bound — a watcher that never polls again. Only this pass's ids are waited on, so
- * a stale entry from an earlier run is not its to answer either.
- */
-const drain = async (deps: SlackInboundDeps, owed: Set<string>, boundMs: number): Promise<void> => {
-  if (owed.size === 0) return;
-  const started = deps.clock.now();
-  const path = pendingPath(deps.config.stateDir, "slack");
-  const mine = new Set(owed);
-  owed.clear();
-  let unreadable = 0;
-  while (deps.clock.now() - started < boundMs) {
-    const pending = readPendingStrict(path);
-    // The reply loop rewrites this file after every batch, so one unlucky read is not "nothing owed": it would end a
-    // one-shot pass before its answer is posted.
-    if (pending === undefined) {
-      if (++unreadable > 3) return;
-      await deps.clock.sleep(deps.pollMs ?? 1_500);
-      continue;
-    }
-    unreadable = 0;
-    // `keyOf` carries the channel: another channel's same-numbered entry must not satisfy this wait.
-    if (!pending.some((p) => mine.has(keyOf(p)))) return;
-    await deps.clock.sleep(deps.pollMs ?? 1_500);
-  }
 };
 
 export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): Promise<void> => {
@@ -149,70 +85,26 @@ export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): 
   });
   console.log("INBOUND_READY slack");
 
-  let chain: Promise<void> = Promise.resolve();
+  const chain: { value: Promise<void> } = { value: Promise.resolve() };
   const owed = new Set<string>();
-  const bound = pollMs * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
-  const handledFile = join(config.stateDir, "slack-handled.json");
-  const handled = deps.handled ?? readHandled(handledFile);
-  const gate = deps.ownerGate;
+  const boundMs = pollMs * (minutes > 0 ? LOOP_DRAIN_POLLS : ONE_SHOT_DRAIN_POLLS);
+  const handled = deps.handled ?? readHandled(join(config.stateDir, "slack-handled.json"));
   let stopped = false;
   void deps.until?.then(() => {
     stopped = true;
   });
+  const pass = { config, clock, ledger: deps.ledger, rts, gate: deps.ownerGate, env, print, log, warn };
   try {
     do {
       if (stopped) break;
-      const recorded = passKeys(handled);
       try {
-        for (const i of await pollSlackInbound(slack, deps.ledger, { ...self, warn, handled })) {
-          const head = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
-          if (i.source === "unread") {
-            print(head);
-            continue;
-          }
-          // Only the owner's own messages are requests: a bot's post answered makes two bots answer each other forever
-          // (2026-11-17 상디). `refuseAll` takes nothing. A refused post is logged, recorded, and not worth a router pass.
-          if (gate.refuseAll === true || i.bot === true || (gate.ownerId !== undefined && i.user !== gate.ownerId)) {
-            log(head);
-            recorded.take(`${i.channel}:${i.ts}`);
-            continue;
-          }
-          const line = head + routeTag(adaptSlack(i).message, routerOptionsFromEnv(env));
-          log(line);
-          chain = chain
-            .then(async () => {
-              const taken = await handOver(deps, replies, i, rts).catch((e) => {
-                note(config.stateDir, `hand-over failed: ${String(e)}`, "slack");
-                return undefined;
-              });
-              // A refused hand-over (draft in the pane, no agent) is ordinary, and the poll has advanced the ledger:
-              // without this the message reaches nobody. The line is printed ONCE and then recorded like a taken message,
-              // for both sources: the lead can still answer it with `dori send`, and the room is not reprinted each minute.
-              if (taken === undefined) {
-                if (recorded.take(`${i.channel}:${i.ts}`)) print(line);
-              } else {
-                owed.add(keyOf({ channel: String(i.channel), messageId: taken }));
-                // Persisted at the end of the pass, so a restarted receiver does not hand the same message over again.
-                recorded.take(`${i.channel}:${i.ts}`);
-              }
-            })
-            .catch((e) => note(config.stateDir, `hand-over chain failed: ${String(e)}`, "slack"));
-        }
-        await chain;
-        await drain(deps, owed, bound);
+        await runSlackPass(pass, { self, slack, replies, handled, boundMs, pollMs }, chain, owed);
       } catch (e) {
         // A pass that throws must not end the watcher: nobody would notice until someone re-armed the monitor by hand.
         // The identity check above is the only hard failure; anything after it is logged and the next pass tries again.
         const why = String((e as Error).message ?? e);
         warn(`slack inbound pass failed: ${why}`);
         note(config.stateDir, `slack inbound pass failed: ${why}`, "slack");
-      } finally {
-        // In the pass's `finally`, so a pass that throws part-way still keeps what it recorded: dropping it would
-        // re-answer those messages after a restart.
-        recorded.flush(handledFile, (why) => {
-          warn(`slack handled-file write failed: ${why}`);
-          note(config.stateDir, `slack handled-file write failed: ${why}`, "slack");
-        });
       }
       if (minutes > 0) {
         // The wait between passes must yield to a stop, or a watcher told to end sits in a minute-long sleep first.

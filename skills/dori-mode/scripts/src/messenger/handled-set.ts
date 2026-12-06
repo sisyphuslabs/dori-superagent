@@ -35,7 +35,7 @@ export const addHandled = (file: string, ids: readonly string[]): void => {
  * One pass's new keys. `addHandled` rewrites the whole file, so recording per message multiplied the cost of a
  * reject-heavy room (many bots) by the number of refused posts (2026-12-05, PR #19 review LOW). `take` answers whether
  * a key is new — the caller prints its line once — and `flush` writes the pass's keys in one go. A write failure goes to
- * `onFail` rather than throwing: the pass is already closing, and the keys stay in memory either way.
+ * `onFail` rather than throwing: the pass is already closing, and the keys stay for the next flush to retry.
  */
 export const passKeys = (
   known: Set<string>,
@@ -56,6 +56,9 @@ export const passKeys = (
       try {
         addHandled(file, ids);
       } catch (e) {
+        // The kept-but-unwritten keys go first, so the next flush retries them ahead of anything newer: the in-memory set
+        // suppresses a re-hand-over for this process only, so a restart is where a lost batch would be answered twice.
+        fresh = [...ids, ...fresh];
         onFail(String((e as Error).message ?? e));
       }
     },
