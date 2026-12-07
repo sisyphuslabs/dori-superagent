@@ -6,9 +6,9 @@ import type { Deps } from "./harness.ts";
 export const REVIEWER_TOOLS = "read,grep,find,ls";
 
 /**
- * A throwaway directory for one review. It holds `pr.md` (the PR text), `pr.diff`, and `repo/`, the exact head
- * checked out detached with no remote configured. The reviewer gets it as its cwd, so it never works in the caller's
- * checkout. The caller removes the directory.
+ * A throwaway directory for one review. It holds `pr.md` (the PR text), `pr.diff` (the lines this review judges) and
+ * `repo/`, the exact head checked out detached with no remote configured. The reviewer gets it as its cwd, so it never
+ * works in the caller's checkout. The caller removes the directory.
  */
 export async function reviewSandbox(d: Deps, repo: string, number: number, sha: string): Promise<string> {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`refusing to fetch head ${JSON.stringify(sha)}: not a commit sha`);
