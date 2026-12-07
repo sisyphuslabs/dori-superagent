@@ -10,6 +10,7 @@ import {
   redirectUrlFrom,
   stateOf,
   surfaceOf,
+  takeCallback,
   withServer,
 } from "../src/mcp-connect.ts";
 import { catalogEntry, catalogLines } from "../src/mcp-catalog.ts";
@@ -135,4 +136,49 @@ test("the agent dir comes from either env name and falls back to ~/.omo/agent", 
   expect(omoAgentDir({ OMO_CODING_AGENT_DIR: "/a", SENPI_CODING_AGENT_DIR: "/b" })).toBe("/a");
   expect(omoAgentDir({ SENPI_CODING_AGENT_DIR: "/b" })).toBe("/b");
   expect(omoAgentDir({ HOME: "/home/me" })).toBe("/home/me/.omo/agent");
+});
+
+const fakeDoor = (status: number, body: unknown, seen: { url: string; init: RequestInit | undefined }[]) =>
+  (async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: String(url), init });
+    return new Response(JSON.stringify(body), { status });
+  }) as unknown as typeof fetch;
+
+test("take sends the hub key as x-hub with a POST and the state in the query", async () => {
+  const seen: { url: string; init: RequestInit | undefined }[] = [];
+  const take = await takeCallback("state-abc123", "k-test", fakeDoor(200, { found: true, query: "code=1" }, seen));
+  expect(take).toEqual({ found: true, query: "code=1" });
+  expect(seen[0]?.init?.method).toBe("POST");
+  expect(new Headers(seen[0]?.init?.headers).get("x-hub")).toBe("k-test");
+  expect(new URL(seen[0]!.url).searchParams.get("state")).toBe("state-abc123");
+});
+
+test("a refused hub key stops the wait instead of polling for ten minutes", async () => {
+  await expect(takeCallback("state-abc123", "bad", fakeDoor(401, { error: "unauthorized" }, []))).rejects.toThrow(
+    "대문 401",
+  );
+});
+
+test("a missing callback or a door error is not found yet", async () => {
+  expect(await takeCallback("state-abc123", "k", fakeDoor(200, { found: false }, []))).toEqual({ found: false });
+  expect(await takeCallback("state-abc123", "k", fakeDoor(500, {}, []))).toEqual({ found: false });
+  const down = (async () => {
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  expect(await takeCallback("state-abc123", "k", down)).toEqual({ found: false });
+});
+
+test("the key leaves the process on every attempt, including the ones that fail later", async () => {
+  // The 401 short-circuit happens before the swallow, so the earlier test alone would still pass if the header were
+  // dropped on the path a live door takes: a 500 or a thrown fetch must carry the key too (2026-12-08 review).
+  const seen: { url: string; init: RequestInit | undefined }[] = [];
+  await takeCallback("state-abc123", "k-live", fakeDoor(500, {}, seen));
+  expect(new Headers(seen[0]?.init?.headers).get("x-hub")).toBe("k-live");
+  const seen2: { url: string; init: RequestInit | undefined }[] = [];
+  const down = (async (url: string | URL | Request, init?: RequestInit) => {
+    seen2.push({ url: String(url), init });
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  await takeCallback("state-abc123", "k-live", down);
+  expect(new Headers(seen2[0]?.init?.headers).get("x-hub")).toBe("k-live");
 });

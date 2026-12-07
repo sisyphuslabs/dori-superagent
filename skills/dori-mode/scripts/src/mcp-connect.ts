@@ -14,6 +14,24 @@ import type { CatalogEntry } from "./mcp-catalog.ts";
 export const CALLBACK_URL = "https://doritalk.lsh5854.workers.dev/mcp/callback";
 export const TAKE_URL = "https://doritalk.lsh5854.workers.dev/mcp/callback/take";
 
+export type Take = { readonly found: boolean; readonly query?: string };
+
+/** One ask for the callback: the door hands it out only with the hub key, and a refused key stops the wait. */
+export const takeCallback = async (
+  state: string,
+  key: string,
+  fetcher: typeof fetch = fetch,
+  takeUrl: string = TAKE_URL,
+): Promise<Take> => {
+  const url = new URL(takeUrl);
+  url.searchParams.set("state", state);
+  const res = await fetcher(url, { method: "POST", headers: { "x-hub": key } }).catch(() => undefined);
+  if (res?.status === 401 || res?.status === 403)
+    throw new Error(`대문 ${res.status}: 허브 열쇠가 맞지 않아 콜백을 받을 수 없어요`);
+  if (!res?.ok) return { found: false };
+  return (await res.json().catch(() => ({ found: false }))) as Take;
+};
+
 export type McpConfig = {
   readonly settings?: Record<string, unknown>;
   readonly mcpServers?: Record<string, unknown>;

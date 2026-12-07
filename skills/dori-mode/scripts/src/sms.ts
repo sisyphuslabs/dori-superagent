@@ -38,7 +38,7 @@ export const smsFetch =
     return o.sms ?? null;
   };
 
-const keychainRun = async (argv: string[]): Promise<string | undefined> => {
+export const keychainRun = async (argv: string[]): Promise<string | undefined> => {
   const r = await run(argv, { timeoutMs: 10_000 });
   return r.code === 0 ? r.out : undefined;
 };
