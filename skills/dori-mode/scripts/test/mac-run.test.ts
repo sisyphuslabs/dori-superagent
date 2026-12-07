@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { Engine, Reply } from "../src/mac-engine.ts";
+import { foregroundRetry, frontOnly } from "../src/mac-frame.ts";
 import { type RunOpts, runTask } from "../src/mac-run.ts";
 
 /** A calculator the fake engine presses: digits append, = shows 42, focus follows the script. */
@@ -139,6 +140,72 @@ test("any other chord refused for several windows fails with a note that says wh
   expect(r.ok).toBe(false);
   expect(r.note).toContain("창이 여러 개");
   expect(pressed).toEqual([]);
+});
+
+/** Safari with the GeekNews window behind another app's: Safari > 설정… and cmd+, go through the Mac's own menu bar, which
+ * the engine refuses in the background (BackgroundUnavailable) and raises only with the foreground grant. */
+test("a menu bar item of an app whose window is behind lands with the foreground grant, and not at all without it", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const safari = (): Engine => ({
+    call: async (method: string, params: Record<string, unknown> = {}): Promise<Reply> => {
+      if (method === "windows") return { result: [{ id: "9259", app: "Safari", title: "GeekNews", focused: false }] };
+      if (method === "control.state") return { result: { active: sent.length > 0 } };
+      if (method !== "menus.select") return { result: {} };
+      sent.push(params);
+      return params["deliveryMode"] === "foreground"
+        ? { result: { delivery: "foreground" } }
+        : {
+            error: {
+              code: -32003,
+              message: "this app has several windows (2); menu commands need the foreground grant",
+              data: { code: "BackgroundUnavailable" },
+            },
+          };
+    },
+    close: async () => undefined,
+  });
+  const task = { app: "Safari", steps: ["menu:Safari>설정…"] };
+  const granted = await runTask(safari(), task, opts({ photos: false, foregroundGrant: async () => true }));
+  expect(granted.ok).toBe(true);
+  expect(sent.map((p) => p["deliveryMode"])).toEqual([undefined, "foreground"]);
+  const refused = await runTask(safari(), task, opts({ photos: false, foregroundGrant: async () => false }));
+  expect(refused.ok).toBe(false);
+  expect(refused.note).toContain("창이 여러 개");
+});
+
+test("a chord only the front window takes is retried in front; a delete chord or another app's window is not", async () => {
+  expect(frontOnly({ kind: "key", keys: ["cmd", ","] })).toBe(true);
+  expect(frontOnly({ kind: "key", keys: ["cmd", "n"] })).toBe(false);
+  expect(foregroundRetry({ kind: "menu", path: ["Safari", "설정…"] })).toBe(true);
+  expect(foregroundRetry({ kind: "menu", path: ["보기", "개발자용", "웹 검사기 표시"] })).toBe(true);
+  expect(foregroundRetry({ kind: "key", keys: ["cmd", "delete"] })).toBe(false);
+  const sent: Record<string, unknown>[] = [];
+  const e: Engine = {
+    call: async (method: string, params: Record<string, unknown> = {}): Promise<Reply> => {
+      if (method === "windows") return { result: [{ id: "1", app: "Safari", title: "뉴스", focused: false }] };
+      if (method === "keyChord") {
+        sent.push(params);
+        return params["deliveryMode"] === "foreground"
+          ? { result: {} }
+          : {
+              error: {
+                code: -32022,
+                message: "raising a window takes your foreground",
+                data: { code: "ControlRequired" },
+              },
+            };
+      }
+      return { result: {} };
+    },
+    close: async () => undefined,
+  };
+  const key = await runTask(
+    e,
+    { app: "Safari", steps: ["key:cmd+,"] },
+    opts({ photos: false, foregroundGrant: async () => true }),
+  );
+  expect(key.ok).toBe(true);
+  expect(sent.map((p) => p["deliveryMode"])).toEqual([undefined, "foreground"]);
 });
 
 test("an app that puts itself in front is not the owner using it: no wait without recent input", async () => {

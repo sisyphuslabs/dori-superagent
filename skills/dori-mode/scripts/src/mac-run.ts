@@ -1,13 +1,21 @@
+import type { Engine, Reply } from "./mac-engine.ts";
+import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
+import {
+  closesWindow,
+  foregroundRetry,
+  FRONT_NEEDED_NOTE,
+  frameRef,
+  needsFront,
+  SEVERAL_WINDOWS_NOTE,
+  severalWindows,
+} from "./mac-frame.ts";
+
 /**
  * One Mac task on the engine: find the app's window, wait while the owner is using that app (its window is the
  * front one), photo before, press each step by its accessibility name (AXPress; the engine's background click
  * reports "ok" without the press landing), check the expected value, photo after. The stop switch is read before
  * every step.
  */
-import type { Engine, Reply } from "./mac-engine.ts";
-import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
-import { closesWindow, frameRef, SEVERAL_WINDOWS_NOTE, severalWindows } from "./mac-frame.ts";
-
 export type RunOpts = {
   readonly stopped: () => boolean;
   readonly sleep: (ms: number) => Promise<void>;
@@ -17,6 +25,11 @@ export type RunOpts = {
   readonly photos: boolean;
   /** How long since the owner last touched the keyboard or mouse; unset, the owner counts as always there. */
   readonly ownerIdleMs?: () => number;
+  /**
+   * This session's live foreground control grant (`control.state`): only then may a refused chord or menu be retried
+   * with `foreground`, which raises the target window for a moment and puts the front one back (mac-frame.ts).
+   */
+  readonly foregroundGrant?: () => Promise<boolean>;
 };
 
 /** An app can put itself in front (TextEdit's open panel does): the owner is using it only with recent input. */
@@ -52,6 +65,12 @@ const heldForOwner = (r: Reply): boolean => {
     d?.code === "Suspended" || (d?.disposition?.delivery === "not_delivered" && d.disposition.retry === "after_user")
   );
 };
+
+/** Why the engine refused a step that is not the owner's, in words the owner can act on. */
+const refused = (r: Reply): string =>
+  (r.error?.data as { reason?: string } | undefined)?.reason === "occluded"
+    ? "다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요"
+    : (r.error?.message ?? "");
 
 export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunResult> => {
   let waited = 0;
@@ -97,23 +116,35 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
             ? await e.call("keyChord", { target: w.id, keys: st.keys })
             : await e.call("ax.perform", { ref, action: "AXPress" });
       if (!r.error) break;
+      // Safari > 설정… and 보기 > 개발자용 > … go through the Mac's own menu bar, and cmd+, opens Preferences: with
+      // another window of the app behind the owner's front app the engine sends neither (BackgroundUnavailable),
+      // or refuses the raise (ControlRequired; tested 2026-12-08). With the foreground grant it raises the target
+      // window for this one step and puts the front window back.
+      let raised = false;
+      if ((severalWindows(r) || needsFront(r)) && st.kind !== "press" && foregroundRetry(st)) {
+        raised = (await o.foregroundGrant?.()) ?? false;
+        if (raised) {
+          const f =
+            st.kind === "menu"
+              ? await e.call("menus.select", { windowId: w.id, path: st.path, deliveryMode: "foreground" })
+              : await e.call("keyChord", { target: w.id, keys: st.keys, deliveryMode: "foreground" });
+          if (!f.error) break;
+          if (severalWindows(f)) return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
+          if (!heldForOwner(f) || waited >= o.maxWaits)
+            return done(false, `"${step}" 못 했어요: ${refused(f)}`, [], w.id);
+          waited++;
+          await o.sleep(o.waitMs);
+          continue;
+        }
+      }
       if (severalWindows(r)) {
         // The window's own close button lands where a chord or a menu cannot (see mac-frame.ts).
         const close = closesWindow(st) ? await frameRef(e, w.id, "창 닫기") : undefined;
         if (close && !(await e.call("ax.perform", { ref: close, action: "AXPress" })).error) break;
         return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
       }
-      if (!heldForOwner(r) || waited >= o.maxWaits)
-        return done(
-          false,
-          `"${step}" 못 했어요: ${
-            (r.error.data as { reason?: string } | undefined)?.reason === "occluded"
-              ? "다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요"
-              : r.error.message
-          }`,
-          [],
-          w.id,
-        );
+      if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
+      if (!heldForOwner(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
       waited++;
       await o.sleep(o.waitMs);
     }

@@ -9,7 +9,7 @@ import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
 import { sendCmd } from "./browser-bridge.ts";
 import { approvalText, dangerousSteps, isConsentApp, type MacTask, macCallback, reportText } from "./mac.ts";
-import { enginePath, openEngine } from "./mac-engine.ts";
+import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
 import { type RunResult, runTask } from "./mac-run.ts";
 import type { ThinkConfig } from "./mac-think.ts";
 import { codeAgain } from "./mac-code.ts";
@@ -93,6 +93,7 @@ export const execute = async (config: DoriConfig, task: MacTask, photos = true):
       maxWaits: c.maxWaits ?? 30,
       photos,
       ownerIdleMs: hidIdleMs,
+      foregroundGrant: () => foregroundGranted(engine),
     });
   } finally {
     await engine.close();

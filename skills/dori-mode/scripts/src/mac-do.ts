@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { dorichatBot } from "./dorichat-bot.ts";
 import type { DoriConfig } from "./config.ts";
 import { findWindow, type MacTask, type Win } from "./mac.ts";
-import { enginePath, openEngine } from "./mac-engine.ts";
+import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
 import { type GoalResult, runGoal } from "./mac-goal.ts";
 import { sendCmd } from "./browser-bridge.ts";
 import { frontBundle, handClick, loginFront, safariToFront } from "./mac-login.ts";
@@ -118,6 +118,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       maxWaits: c.maxWaits ?? 30,
       photos: true,
       ownerIdleMs: hidIdleMs,
+      foregroundGrant: () => foregroundGranted(engine),
     };
     const learned = readLearned(config)[goalKey(goal)];
     if (learned) {
@@ -127,7 +128,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
         await openApp(learned.app);
         await Bun.sleep(1_500);
       }
-      const r = await runTask(engine, learned, base);
+      const r = await runTask(engine, learned, { ...base, foregroundGrant: () => foregroundGranted(engine) });
       if (r.ok)
         return {
           ok: true,
@@ -149,6 +150,7 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
     let front: string | undefined;
     const g = await runGoal(engine, goal, {
       ...base,
+      foregroundGrant: () => foregroundGranted(engine),
       think: (tier, p) => ask(tier, c.think ?? {}, p, run, macDir(config)),
       openApp: async (app, url) => void (await openApp(app, true, url)),
       appName: shownAppName,
