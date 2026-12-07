@@ -14,6 +14,17 @@ export type Engine = {
   readonly call: (method: string, params?: Record<string, unknown>) => Promise<Reply>;
   readonly close: () => Promise<void>;
 };
+
+/**
+ * Whether this session may raise a window for a moment (`foreground` delivery): the owner approved the foreground
+ * control grant. The engine never asks for it itself, so this only reads it (a lane in Herdr runs `engine.hello`
+ * as the same stand-in principal as the owner's Herdr, and sees the owner's grant).
+ */
+export const foregroundGranted = async (e: Engine): Promise<boolean> => {
+  const r = await e.call("control.state");
+  return !r.error && (r.result as { active?: boolean } | undefined)?.active === true;
+};
+
 export type Caps = {
   readonly capture: boolean;
   readonly input: boolean;
