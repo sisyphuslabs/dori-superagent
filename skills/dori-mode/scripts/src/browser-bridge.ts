@@ -6,8 +6,9 @@
  * Commands come in on `/cmd` with the token in `secrets/browser-bridge.token` (0600), so only this Mac's dori drives
  * the hand.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 
 export const BRIDGE_PORT = 47613;
@@ -34,12 +35,10 @@ export const tokenPath = (config: DoriConfig, name = "browser-bridge"): string =
 
 /** A shared token, made once (random, 0600): `browser-bridge` for commands, `browser-hand` for the extension. */
 export const bridgeToken = (config: DoriConfig, name = "browser-bridge"): string => {
+  const stored = readSecretValue(dirname(tokenPath(config)), `${name}.token`);
+  if (stored) return stored;
   const f = tokenPath(config, name);
-  if (!existsSync(f)) {
-    mkdirSync(dirname(f), { recursive: true });
-    writeFileSync(f, Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex"), { mode: 0o600 });
-    chmodSync(f, 0o600);
-  }
+  writeSecretOnce(f, Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex"));
   return readFileSync(f, "utf8").trim();
 };
 

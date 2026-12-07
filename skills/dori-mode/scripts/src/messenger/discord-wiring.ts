@@ -9,6 +9,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 
+import { readSecretValue } from "../../../../../src/vault.ts";
+
 import { die } from "../cli-context.ts";
 import { fetchHttp, withBackoff } from "./http.ts";
 import type { ChannelGuild, ChannelHistory, CursorStore, GatewaySocket, MediaStore } from "./discord-gateway.ts";
@@ -17,12 +19,12 @@ import { realClock, run } from "../run.ts";
 export const discordToken = (home: string = homedir()): string => {
   const fromEnv = process.env["DORI_DISCORD_TOKEN"];
   if (fromEnv) return fromEnv;
-  const file = `${home}/.dori-superagent/secrets/discord-token`;
-  try {
-    const value = readFileSync(file, "utf8").trim();
-    if (value) return value;
-  } catch {}
-  return die(`DORI_DISCORD_TOKEN is not set (and ${file} was not readable)`);
+  const secrets = `${home}/.dori-superagent/secrets`;
+  const value = readSecretValue(secrets, "discord-token");
+  if (value) return value;
+  return die(
+    `DORI_DISCORD_TOKEN is not set (and ${secrets}/discord-token or keychain dori-discord-token was not readable)`,
+  );
 };
 
 const MAX_MEDIA_BYTES = 10 * 1024 * 1024;

@@ -5,8 +5,8 @@
  * to post and the owner's account was banned twice, so a Cue token that is byte-for-byte another bot's token, or
  * that belongs to another bot on Discord, is refused before anything is sent. Nothing here logs a token value.
  */
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readSecretPath, secretCandidates } from "../vault.ts";
 
 export type DiscordCreds = {
   readonly cueToken: string;
@@ -30,11 +30,12 @@ export class CredentialError extends Error {
   }
 }
 
+/** Keychain first, then the file (src/vault.ts); a keychain that will not hand an item over is a CredentialError too. */
 const readSecret = (path: string): string | undefined => {
   try {
-    return readFileSync(path, "utf8").trim() || undefined;
-  } catch {
-    return undefined;
+    return readSecretPath(path);
+  } catch (e) {
+    throw new CredentialError(e instanceof Error ? e.message : String(e));
   }
 };
 
@@ -91,12 +92,12 @@ export const loadCredentials = (
 };
 
 /**
- * The Cue bot token, after the guard: it must differ from every other bot token file (compared by content, never
- * logged), and the caller then checks the Discord identity with `identifyToken` + `assertOwnBot`.
+ * The Cue bot token, after the guard: it must differ from every other bot token, in its file and in the keychain both
+ * (compared by content, never logged), and the caller then checks the Discord identity with `identifyToken` + `assertOwnBot`.
  */
 export const assertCueToken = (home: string, token: string): void => {
   for (const file of OTHER_TOKEN_FILES) {
-    if (readSecret(join(home, file)) === token)
+    if (secretCandidates(join(home, file)).includes(token))
       throw new CredentialError(
         `${file} holds this same token; the Cue bot needs its own token and never speaks as another bot`,
       );

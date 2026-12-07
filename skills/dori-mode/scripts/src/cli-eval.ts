@@ -17,6 +17,7 @@ import { cfgOf } from "./fixer-places.ts";
 import { enqueue, isStopped, macDir, newId } from "./mac-jobs.ts";
 import { run } from "./run.ts";
 import { takeLock } from "../../../../src/inbox-lock.ts";
+import { readSecretPath } from "../../../../src/vault.ts";
 
 type DeployConfig = {
   /** Default: the fixer's `live`/`remote`/`branch` (`fixer-places.ts`), so both name the same checkout. */
@@ -59,8 +60,8 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     sleep: (ms) => Bun.sleep(ms),
     secret: async (name) => {
       if (name.startsWith("env:")) return process.env[name.slice(4)] || undefined;
-      if (!name.startsWith("keychain:"))
-        return existsSync(name) ? readFileSync(name, "utf8").trim() || undefined : undefined;
+      // A token file is read the way its service reads it: keychain dori-<name> first (dori vault), then the file.
+      if (!name.startsWith("keychain:")) return readSecretPath(name);
       const r = await run(["security", "find-generic-password", "-s", name.slice(9), "-w"], { timeoutMs: 10_000 });
       return r.code === 0 && r.out ? r.out : undefined;
     },

@@ -6,8 +6,9 @@
  * password field only (keys posted to the sheet's process, not to whatever is in front; the engine is refused while
  * secure input is on) and forgets it.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { readSecretValue, writeSecretOnce } from "../../../../src/vault.ts";
 import type { DoriConfig } from "./config.ts";
 import { dorichatBot } from "./dorichat-bot.ts";
 import { isPasswordApp, sheetPassword, type Win } from "./mac.ts";
@@ -18,12 +19,19 @@ const PAGE = "https://doritalk.lsh5854.workers.dev/pw";
 const RSA = { name: "RSA-OAEP", hash: "SHA-256" } as const;
 const b64u = (b: ArrayBuffer | Uint8Array): string => Buffer.from(b as ArrayBuffer).toString("base64url");
 
-const keyFile = (config: DoriConfig): string => join(dirname(config.stateDir), "secrets", "mac-password.key");
+const KEY_NAME = "mac-password.key";
+const keyFile = (config: DoriConfig): string => join(dirname(config.stateDir), "secrets", KEY_NAME);
+/** The Mac's key pair: keychain `dori-mac-password.key` first, else the 0600 file. */
+const readKey = (config: DoriConfig): string => {
+  const value = readSecretValue(dirname(keyFile(config)), KEY_NAME);
+  if (!value) throw new Error(`no Mac password key (keychain dori-${KEY_NAME}, or ${keyFile(config)})`);
+  return value;
+};
 
 /** The Mac's key pair, made once: the private half in a 0600 file next to the other secrets, the public half returned. */
 export const publicKey = async (config: DoriConfig): Promise<string> => {
   const f = keyFile(config);
-  if (!existsSync(f)) {
+  if (!readSecretValue(dirname(f), KEY_NAME)) {
     const k = await crypto.subtle.generateKey(
       { ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
       true,
@@ -33,18 +41,16 @@ export const publicKey = async (config: DoriConfig): Promise<string> => {
       priv: b64u(await crypto.subtle.exportKey("pkcs8", k.privateKey)),
       pub: b64u(await crypto.subtle.exportKey("spki", k.publicKey)),
     };
-    mkdirSync(dirname(f), { recursive: true });
-    writeFileSync(f, JSON.stringify(pair), { mode: 0o600 });
-    chmodSync(f, 0o600);
+    writeSecretOnce(f, JSON.stringify(pair));
   }
-  return (JSON.parse(readFileSync(f, "utf8")) as { pub: string }).pub;
+  return (JSON.parse(readKey(config)) as { pub: string }).pub;
 };
 
 export const openSealed = async (
   config: DoriConfig,
   sealed: string,
 ): Promise<{ id?: string; n?: string; pw?: string }> => {
-  const { priv } = JSON.parse(readFileSync(keyFile(config), "utf8")) as { priv: string };
+  const { priv } = JSON.parse(readKey(config)) as { priv: string };
   const key = await crypto.subtle.importKey("pkcs8", Buffer.from(priv, "base64url"), RSA, false, ["decrypt"]);
   return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(RSA, key, Buffer.from(sealed, "base64"))));
 };

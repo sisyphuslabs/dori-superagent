@@ -12,6 +12,7 @@ import { upstreamCommands } from "./cli-upstream.ts";
 import { briefingCommands } from "./cli-briefing.ts";
 import { dorichatCommands } from "./cli-dorichat.ts";
 import { decisionsCommands } from "./cli-decisions.ts";
+import { vaultCommands } from "./cli-vault.ts";
 import { fixerCommands } from "./cli-fixer.ts";
 import { macCommands } from "./cli-mac.ts";
 import { browserCommands } from "./cli-browser.ts";
@@ -88,6 +89,9 @@ const USAGE = `dori <command> [options]
   decisions                            print the decision ledger
   notify --level now|later --text T    an alert: now = 도리방 at once, later = in the next morning briefing
          [--file F]                    (now) send F (e.g. a PDF) to 도리방 with the text as caption
+  vault get <name> | set <name> [--value V|-] | list | migrate [--dry-run] [--outside DIR,..] [--keep NAME,..]
+                                       the Mac keychain as the one place for secrets (service dori-<name>); migrate
+                                       renames each plaintext file to <file>.bak-vault once its value is stored
   mac windows | look --app A          Mac windows, or one app's controls by name (OmO desktop engine, inside Herdr)
   mac do --text "계산기로 6 곱하기 7" [--no-send]
                                        a spoken request: DeepSeek picks one action at a time from the controls by name,
@@ -189,6 +193,11 @@ const flags = parseArgs({
     force: { type: "boolean" },
     "no-eval": { type: "boolean" },
     background: { type: "boolean" },
+    // Vault: `--name` is the secret's label in the keychain, `--value` its value (argv) or `-` (one stdin line).
+    name: { type: "string" },
+    value: { type: "string" },
+    keep: { type: "string" },
+    outside: { type: "string" },
   },
 });
 
@@ -213,6 +222,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...connectCommands,
   ...evalCommands,
   ...fixerCommands,
+  ...vaultCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 
