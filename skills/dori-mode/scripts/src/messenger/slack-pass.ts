@@ -128,9 +128,10 @@ export const runSlackPass = async (
         continue;
       }
       // Only the owner's own messages are requests: a bot's post answered makes two bots answer each other forever
-      // (2026-11-17 상디). `refuseAll` takes nothing. A refused post is logged, recorded, and not worth a router pass.
+      // (2026-11-17 상디). A gate that is not `owner` takes nothing. A refused post is logged, recorded, and not worth a
+      // router pass.
       const gate = deps.gate;
-      if (gate.refuseAll === true || i.bot === true || (gate.ownerId !== undefined && i.user !== gate.ownerId)) {
+      if (gate.kind !== "owner" || i.bot === true || i.user !== gate.ownerId) {
         deps.log(head);
         recorded.take(`${i.channel}:${i.ts}`);
         continue;

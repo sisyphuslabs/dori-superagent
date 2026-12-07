@@ -50,7 +50,7 @@ const harness = (stateDir: string, posts: readonly Inbound[], boundMs = 0, over:
     clock: { now: () => Date.now(), sleep: over.sleep ?? (async () => {}) },
     ledger: {} as never,
     rts: {} as never,
-    gate: { ownerId: OWNER },
+    gate: { kind: "owner", ownerId: OWNER },
     env: {},
     print: () => {},
     log: () => {},

@@ -13,7 +13,7 @@ import { type Http, fetchHttp } from "./messenger/http.ts";
 import { note, pruneDeadPending } from "./messenger/room-state.ts";
 import { Slack, type SlackAuth } from "./messenger/slack.ts";
 import { slackChannel } from "./messenger/slack-channel.ts";
-import { type OwnerGate, slackIdentity } from "./messenger/slack-identity.ts";
+import { type OwnerGate, ownerIdRefusal, slackIdentity } from "./messenger/slack-identity.ts";
 import { startReplyLoop } from "./messenger/reply-loop.ts";
 import { runSlackPass } from "./messenger/slack-pass.ts";
 import type { ThreadLedger } from "./messenger/thread-ledger.ts";
@@ -40,8 +40,10 @@ export type SlackInboundDeps = {
   readonly log?: (line: string) => void;
   readonly print?: (line: string) => void;
   readonly handled?: Set<string>;
-  /** The owner's Slack user id plus the fail-closed flag: only that person's messages are requests. Required — an
-   * omitted gate read as "no filter", which is the fail-open shape this type exists to prevent. */
+  /** The owner gate, resolved once at startup: `owner` (a member id — `U…` or Grid `W…`), `refuse` (unset or not a Slack id:
+   * one warning, takes nothing, keeps running), or `not-user-id` (a prefix that can never match a person's message: the
+   * receiver refuses to start before its first request, in `runSlackInbound`'s first lines). Required — an omitted gate read
+   * as "no filter", which is the fail-open shape this type exists to prevent. */
   readonly ownerGate: OwnerGate;
   /**
    * Ends the watcher from outside, the way a signal would: resolved means stop after the current pass. A test drives
@@ -54,6 +56,9 @@ export type SlackInboundDeps = {
 
 export const runSlackInbound = async (deps: SlackInboundDeps, minutes: number): Promise<void> => {
   const { config, clock, die: dieOf, env } = deps;
+  // Before the first request: an id that is never a member id names nobody, so every message would be held back. Say that
+  // once and stop, rather than running a receiver that looks healthy and answers nothing.
+  if (deps.ownerGate.kind === "not-user-id") dieOf(ownerIdRefusal(deps.ownerGate.prefix));
   const log = deps.log ?? ((line: string) => console.log(line));
   const print = deps.print ?? ((line: string) => console.log(line));
   const slack = new Slack(deps.http ?? fetchHttp, clock, deps.auth, undefined, deps.ledger);

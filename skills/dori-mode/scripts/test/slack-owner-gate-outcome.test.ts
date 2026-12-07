@@ -146,10 +146,14 @@ test("an unset owner id hands nothing to the pane", () =>
     expect(await runWithGate(stateDir, "")).toEqual([]);
   }));
 
-test("a well-formed owner id still lets that owner's message through", () =>
-  withState(async (stateDir) => {
-    // The same fixture with the gate open: this is what proves the two tests above are not passing for another reason.
-    const delivered = await runWithGate(stateDir, "U0OWNER01", "U0OWNER01");
-    expect(delivered).toHaveLength(1);
-    expect(delivered[0]).toContain("msg=100.2");
-  }));
+// Parameterised over both member-id prefixes: `U…`, and `W…` on Enterprise Grid. A `W…` owner that was refused or matched
+// nobody would leave the pane silent, so it gets the same positive assertion as `U…`. One test per owner, not a loop: the
+// fixture's own drain is most of the budget, so two runs in one test would overrun the test timeout.
+for (const owner of ["U0OWNER01", "W0OWNER01"]) {
+  test(`a member-shaped owner id (${owner}) still lets that owner's message through`, () =>
+    withState(async (stateDir) => {
+      const delivered = await runWithGate(stateDir, owner, owner);
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]).toContain("msg=100.2");
+    }));
+}
