@@ -19,6 +19,7 @@ import { macGoal } from "./mac-brain.ts";
 import { parseConsentPress, recordDecision } from "./mac-consent.ts";
 import { keepSealed, parseSealed } from "./mac-password.ts";
 import { decidePending, enqueue, markSolved, newId, stopPath } from "./mac-jobs.ts";
+import { decideIphone, parseIphonePress } from "./iphone-approve.ts";
 import { type DorichatConfig, dorichatBot } from "./dorichat-bot.ts";
 import type { Telegram } from "./messenger/telegram.ts";
 import { decideFix, startDeploy } from "./cli-fixer-decide.ts";
@@ -108,6 +109,19 @@ export const handle = async (config: DoriConfig, tg: Telegram, cfg: DorichatConf
         // Last, and even if Telegram refused the line: the merge already landed, and the deploy restarts this listener.
         if (r.deploy) await startDeploy(config, `${fp.key} 합쳐짐`);
       }
+      return;
+    }
+    const ip = parseIphonePress(cq.data);
+    if (ip) {
+      const r = decideIphone(config, ip.id, ip.go);
+      const text =
+        r === "decided"
+          ? `${ip.id}: ${ip.go ? "진행 — 아이폰 손이 할게요" : "버렸어요"}`
+          : `${ip.id}: ${r === "stale" ? "시간이 지나 거절됐어요" : "이미 처리했어요"}`;
+      // The owner's yes on a pay or delete is logged before Telegram is touched, so a network blip cannot lose it.
+      console.log(`DORICHAT_IPHONE ${ip.go ? "go" : "drop"} ${ip.id} ${r ?? "none"}`);
+      await tg.call("answerCallbackQuery", { callback_query_id: cq.id, text });
+      if (cq.message) await tg.clearMarkup({ chatId: cq.message.chat.id }, cq.message.message_id);
       return;
     }
     const mp = parseMacPress(cq.data);

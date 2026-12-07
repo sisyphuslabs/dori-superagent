@@ -24,6 +24,8 @@ import { shortsCommands } from "./cli-shorts.ts";
 import { snsCommands } from "./cli-sns.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { smsCommands } from "./cli-sms.ts";
+import { OPTIONS } from "./cli-options.ts";
+import { approveCommands } from "./cli-approve.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
 import { LaunchError } from "./launch.ts";
@@ -107,6 +109,8 @@ const USAGE = `dori <command> [options]
                                        도리 손: the Safari extension hand in the owner's Safari (127.0.0.1 bridge)
   sms latest [--since T] [--from S] [--wait] [--wait-min N]
                                        newest iPhone-Shortcut SMS on the doritalk Worker (hub key); --wait asks up to 1 min
+  approve iphone --kind K --target T [--shot PNG]
+                                       아이폰 손의 위험 동작: 도리방 [진행]/[버리기]를 최대 10분 기다림, 진행이면 0 (나머지 전부 1)
   connect list | <service>             원격 MCP 연결: mcp.json 에 넣고, 도리방 [연결] 버튼 → 서비스 로그인·허용 →
                                        도리톡 Worker 콜백 → auth-complete → 도구가 올라왔는지 확인 (폰·맥 어디서든)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
@@ -137,74 +141,7 @@ const flags = parseArgs({
   args: rest,
   allowPositionals: true,
   strict: false,
-  options: {
-    title: { type: "string" },
-    brief: { type: "string" },
-    done: { type: "string" },
-    thread: { type: "string" },
-    model: { type: "string" },
-    cwd: { type: "string" },
-    pane: { type: "string" },
-    evidence: { type: "string" },
-    reason: { type: "string", multiple: true },
-    note: { type: "string" },
-    write: { type: "boolean" },
-    loop: { type: "string" },
-    to: { type: "string" },
-    text: { type: "string" },
-    edit: { type: "string" },
-    kind: { type: "string" },
-    step: { type: "string" },
-    result: { type: "string" },
-    "remote-effect": { type: "string", multiple: true },
-    "wall-minutes": { type: "string" },
-    "token-limit": { type: "string" },
-    "cost-limit": { type: "string" },
-    "activity-path": { type: "string", multiple: true },
-    rule: { type: "string" },
-    outcome: { type: "string" },
-    lesson: { type: "string" },
-    "dry-run": { type: "boolean" },
-    print: { type: "boolean" },
-    global: { type: "boolean" },
-    source: { type: "string" },
-    open: { type: "boolean" },
-    "no-devin": { type: "boolean" },
-    month: { type: "string" },
-    rerun: { type: "boolean" },
-    topic: { type: "string" },
-    pick: { type: "string" },
-    script: { type: "string" },
-    "no-send": { type: "boolean" },
-    queue: { type: "boolean" },
-    reply: { type: "string" },
-    auto: { type: "boolean" },
-    heal: { type: "boolean" },
-    report: { type: "boolean" },
-    level: { type: "string" },
-    app: { type: "string" },
-    steps: { type: "string" },
-    expect: { type: "string" },
-    file: { type: "string" },
-    url: { type: "string" },
-    ref: { type: "string" },
-    tab: { type: "string" },
-    submit: { type: "boolean" },
-    "wait-min": { type: "string" },
-    wait: { type: "boolean" },
-    since: { type: "string" },
-    from: { type: "string" },
-    "no-room": { type: "boolean" },
-    only: { type: "string" },
-    force: { type: "boolean" },
-    "no-eval": { type: "boolean" },
-    background: { type: "boolean" },
-    // Vault: `--name` is the secret's label in the keychain, `--value` its value (argv) or `-` (one stdin line).
-    name: { type: "string" },
-    value: { type: "string" },
-    keep: { type: "string" },
-    outside: { type: "string" },
-  },
+  options: OPTIONS,
 });
 
 const commands: Readonly<Record<string, Command>> = {
@@ -228,6 +165,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...connectCommands,
   ...evalCommands,
   ...smsCommands,
+  ...approveCommands,
   ...fixerCommands,
   ...vaultCommands,
 };
