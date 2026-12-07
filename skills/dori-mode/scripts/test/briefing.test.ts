@@ -24,6 +24,26 @@ test("the briefing heads with the Korean date and time and shows only sections t
   expect(text).toContain("[날씨] 미연결");
 });
 
+test("deploys that went live are a briefing section, right after the night's fixes", () => {
+  const text = renderBriefing({
+    now,
+    finished: [],
+    working: [],
+    lost: [],
+    faults: [],
+    shorts: [],
+    approvals: [],
+    fixes: ["c79ba48: 검증 고침"],
+    deploys: ["aaaaaaa → bbbbbbb 반영, 시험 통과"],
+  });
+  expect(text).toContain("[배포] 1건\n- aaaaaaa → bbbbbbb 반영, 시험 통과");
+  expect(text.split("\n").filter((l) => l.includes("[배포]"))).toHaveLength(1);
+  expect(text.indexOf("[배포]")).toBeGreaterThan(text.indexOf("[어젯밤 고친 것]"));
+  expect(
+    renderBriefing({ now, finished: [], working: [], lost: [], faults: [], shorts: [], approvals: [] }),
+  ).not.toContain("[배포]");
+});
+
 test("a quiet night says so, and an unread cost is not shown as $0", () => {
   const text = renderBriefing({ now, finished: [], working: [], lost: [], faults: [], shorts: [], approvals: [] });
   expect(text).toContain("밤사이 새로 생긴 일 없음");

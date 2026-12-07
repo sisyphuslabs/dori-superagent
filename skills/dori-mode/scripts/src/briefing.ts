@@ -15,6 +15,8 @@ export type Briefing = {
   readonly approvals: readonly string[];
   /** The nightly fixer's results waiting for the owner's button (cli-fixer.ts). */
   readonly fixes?: readonly string[];
+  /** Deploys that went live since the last briefing (deploy-tell.ts); the owner does not hear each one in 도리방. */
+  readonly deploys?: readonly string[];
   /** Alerts that could wait (`dori notify --level later`), since the last briefing. */
   readonly alerts?: readonly string[];
   readonly cost?: { readonly month: string; readonly total: number; readonly calls: number; readonly unknown: number };
@@ -59,6 +61,7 @@ export const renderBriefing = (b: Briefing): string => {
     ...section("문제", b.faults),
     ...section("쇼츠", b.shorts),
     ...section("어젯밤 고친 것", b.fixes ?? []),
+    ...section("배포", b.deploys ?? []),
     ...section("승인 기다리는 것", b.approvals),
     ...section("알림", b.alerts ?? []),
   ];

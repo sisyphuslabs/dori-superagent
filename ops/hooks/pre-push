@@ -70,7 +70,7 @@ booleans=$(cd "$(dirname "$0")/../.." && "${BUN:-bun}" -e 'import("./src/cli-arg
 # here there is no bun. test/hooks-prepush.test.ts runs without bun on PATH and fails if either list drifts.
 if [ -z "$booleans" ]; then
   echo "pre-push: no list from bun (not on PATH here; set BUN or put bun on PATH), so the review matcher reads its built-in copy of the CLI boolean flags." >&2
-  booleans="once force dry-run to-shell all resume reopen help"
+  booleans="once force dry-run to-shell all resume reopen help background"
 fi
 
 # The matcher prints the line it accepted, then the line field number for the PR argument, then exits. `review` is

@@ -68,6 +68,7 @@ export const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "resume",
   "reopen",
   "help",
+  "background",
 ]);
 
 export function parse(argv: readonly string[]): Args {

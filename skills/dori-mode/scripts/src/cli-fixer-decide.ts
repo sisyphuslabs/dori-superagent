@@ -53,7 +53,7 @@ export const decideFix = async (
       );
     // The live checkout takes the merge through the deploy gate, never a bare pull. The caller starts it once its own
     // handling is over (`startDeploy`): the deploy restarts the 도리방 listener, which may be the caller.
-    line = `${key}: 합쳤고 배포 시험을 시작해요(결과는 도리방으로) ${r.pr}`;
+    line = `${key}: 합쳤고 배포 시험을 시작해요(되돌림·확인 필요만 도리방으로, 나머지는 아침 브리핑과 리드에게) ${r.pr}`;
     deploy = true;
   } else if (go && a === "open" && r.repo && r.head && r.title && r.bodyFile) {
     const o = await run(

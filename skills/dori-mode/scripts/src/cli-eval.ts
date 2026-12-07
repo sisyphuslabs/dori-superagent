@@ -9,7 +9,7 @@ import { sendCmd } from "./browser-bridge.ts";
 import { type Command, die } from "./cli-context.ts";
 import type { DoriConfig } from "./config.ts";
 import { deploy } from "./deploy-gate.ts";
-import { dorichatBot } from "./dorichat-bot.ts";
+import { deployTell } from "./deploy-tell.ts";
 import { type EvalDeps, evalLine, evalSettings, runEval, waitFor } from "./live-eval.ts";
 import { DEPLOY_SCENARIOS, SCENARIOS, SHARES_SAFARI } from "./live-eval-scenarios.ts";
 import { installIn, MAC_SERVE, macStalePath, macWorking, restartAll } from "./deploy-restart.ts";
@@ -40,15 +40,22 @@ const RESTART = [
 
 /** The 맥손 job's reply hook: it is handed `… [--photo F] "<text>"`, and the last argument (the answer) lands in `out`. */
 export const replyInto = (out: string): string[] => ["/bin/bash", "-c", 'printf "%s" "${@: -1}" > "$0"', out];
-
 const stateIn = (config: DoriConfig) => {
   const dir = join(config.stateDir, "eval");
   mkdirSync(dir, { recursive: true });
+  const path = (name: string) => join(dir, name);
   return {
-    read: (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : undefined),
+    read: (name: string) => (existsSync(path(name)) ? readFileSync(path(name), "utf8") : undefined),
     // The kept Discord webhook is a credential: owner-only, like the other tokens.
-    write: (name: string, v: string) => writeFileSync(join(dir, name), v, { mode: 0o600 }),
+    write: (name: string, v: string) => writeFileSync(path(name), v, { mode: 0o600 }),
   };
+};
+
+const readSecret = async (name: string): Promise<string | undefined> => {
+  if (name.startsWith("env:")) return process.env[name.slice(4)] || undefined;
+  if (!name.startsWith("keychain:")) return readSecretPath(name);
+  const r = await run(["security", "find-generic-password", "-s", name.slice(9), "-w"], { timeoutMs: 10_000 });
+  return r.code === 0 && r.out ? r.out : undefined;
 };
 
 const realDeps = (config: DoriConfig): EvalDeps => {
@@ -58,13 +65,8 @@ const realDeps = (config: DoriConfig): EvalDeps => {
     now: () => Date.now(),
     random: () => Math.random(),
     sleep: (ms) => Bun.sleep(ms),
-    secret: async (name) => {
-      if (name.startsWith("env:")) return process.env[name.slice(4)] || undefined;
-      // A token file is read the way its service reads it: keychain dori-<name> first (dori vault), then the file.
-      if (!name.startsWith("keychain:")) return readSecretPath(name);
-      const r = await run(["security", "find-generic-password", "-s", name.slice(9), "-w"], { timeoutMs: 10_000 });
-      return r.code === 0 && r.out ? r.out : undefined;
-    },
+    // A token file is read the way its service reads it: keychain dori-<name> first (dori vault), then the file.
+    secret: readSecret,
     browser: (op, args) => sendCmd(config, { op: op as never, args }),
     macJob: async (goal, budgetMs) => {
       const id = newId();
@@ -117,18 +119,7 @@ const realDeps = (config: DoriConfig): EvalDeps => {
   return deps;
 };
 
-/** The owner hears every outcome in 도리방, and the lead in its inbox: it started the deploy and acts on a refusal. */
-const tell = async (config: DoriConfig, text: string): Promise<void> => {
-  const bot = dorichatBot(config);
-  console.log(text);
-  if (bot?.cfg.chatId) await bot.tg.send({ chatId: bot.cfg.chatId }, `[회귀 시험] ${text}`).catch(() => undefined);
-  const harness = (config as { incidents?: { harness?: readonly string[] } }).incidents?.harness;
-  if (harness?.length && !/^\[배포\] (받을 새 코드가 없어요|.*반영, 시험 통과)/.test(text))
-    await run([...harness, "send", "lead", "--text", text.slice(0, 1500)], { timeoutMs: 30_000 }).catch(
-      () => undefined,
-    );
-};
-
+/** The scenarios to run, by name (`--only A,B`), or all of them. */
 const pick = (only: string | undefined) => {
   if (!only) return SCENARIOS;
   const names = only
@@ -142,8 +133,7 @@ const pick = (only: string | undefined) => {
 };
 
 const evalCmd: Command = async ({ opt, values, config }) => {
-  for (const flag of ["force", "background", "no-eval"])
-    if (values[flag] !== undefined) die(`--${flag} belongs to deploy, not eval`);
+  for (const flag of ["force", "no-eval"]) if (values[flag] !== undefined) die(`--${flag} belongs to deploy, not eval`);
   const results = await runEval(realDeps(config), evalSettings(config), pick(opt("only")), SHARES_SAFARI);
   for (const r of results) console.log(evalLine(r));
   // Same rule as the deploy gate: a fail, or nothing that passed, is not a green check.
@@ -156,13 +146,16 @@ export const backgroundArgv = (argv: readonly string[]): string[] => argv.slice(
 
 /** Runs this same deploy as its own session, detached from the caller: the lead pane stays free to answer the room
  * scenarios, and a restart of the caller's own service (the 도리방 listener) cannot take the deploy down with it. */
+const lockFile = (config: DoriConfig) => join(config.stateDir, "eval", "deploy.lock");
 const startInBackground = (config: DoriConfig): void => {
   // A deploy already running answers now, instead of a second one queueing behind it for up to an hour.
   try {
-    const held = JSON.parse(readFileSync(join(config.stateDir, "eval", "deploy.lock"), "utf8")) as { pid?: number };
+    const held = JSON.parse(readFileSync(lockFile(config), "utf8")) as { pid?: number };
     if (held.pid) {
       process.kill(held.pid, 0);
-      console.log(`DEPLOY_BUSY pid ${held.pid}: 이미 배포가 돌고 있어요(그 결과가 도리방과 리드에게 와요)`);
+      console.log(
+        `DEPLOY_BUSY pid ${held.pid}: 이미 배포가 돌고 있어요(그 결과는 되돌림·확인 필요만 도리방으로, 나머지는 리드에게)`,
+      );
       process.exitCode = 1;
       return;
     }
@@ -173,10 +166,12 @@ const startInBackground = (config: DoriConfig): void => {
   mkdirSync(dirname(log), { recursive: true });
   const fd = openSync(log, "a");
   const args = backgroundArgv(process.argv);
-  let p: ReturnType<typeof Bun.spawn>;
+  let child: ReturnType<typeof Bun.spawn>;
   try {
+    // Only the spawn is guarded: a throw after the child is up is not a failure to start, and its exit code matters to
+    // the fixer (startDeploy).
     // From the state folder: the caller's folder (a closed lane's worktree) may already be gone.
-    p = Bun.spawn([process.execPath, ...args], {
+    child = Bun.spawn([process.execPath, ...args], {
       stdio: ["ignore", fd, fd],
       detached: true,
       env: process.env,
@@ -187,8 +182,10 @@ const startInBackground = (config: DoriConfig): void => {
     process.exitCode = 1;
     return;
   }
-  p.unref();
-  console.log(`DEPLOY_STARTED pid ${p.pid} (결과는 도리방으로, 기록 ${log})`);
+  child.unref();
+  console.log(
+    `DEPLOY_STARTED pid ${child.pid} (되돌림·확인 필요만 도리방으로, 나머지는 리드 받은편지함으로; 기록 ${log})`,
+  );
 };
 
 const deployCmd: Command = async ({ values, config }) => {
@@ -196,7 +193,7 @@ const deployCmd: Command = async ({ values, config }) => {
   if (values["background"] === true) return startInBackground(config);
   const c = config as DeployConfig;
   const fx = cfgOf(config);
-  const lockPath = join(config.stateDir, "eval", "deploy.lock");
+  const lockPath = lockFile(config);
   const leftOut: string[] = [];
   mkdirSync(join(config.stateDir, "eval"), { recursive: true });
   try {
@@ -211,9 +208,9 @@ const deployCmd: Command = async ({ values, config }) => {
         install: () => installIn(c.liveRepo ?? fx.live),
         settle: () => Bun.sleep(c.liveEval?.settleMs ?? 20_000),
         evaluate: () => runEval(realDeps(config), evalSettings(config), DEPLOY_SCENARIOS, SHARES_SAFARI),
-        tell: (text) => tell(config, text),
+        tell: (t) => deployTell(config, t),
         state: stateIn(config),
-        // A deploy holds it for its whole check (tens of minutes); one left by a dead run is taken over after 2 hours.
+        // Tens of minutes per check; a lock left by a dead run is taken over after 2 hours.
         lock: () => takeLock(lockPath, Date.now(), 2 * 3_600_000),
         pause: (ms) => Bun.sleep(ms),
       },
@@ -228,7 +225,8 @@ const deployCmd: Command = async ({ values, config }) => {
     if (r.outcome !== "nothing" && r.outcome !== "deployed") process.exitCode = 1;
   } catch (e) {
     // Run in the background by the fixer, an error here would otherwise reach only a log file.
-    await tell(config, `[배포] 배포 중 오류로 멈췄어요: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400));
+    const why = `배포 중 오류로 멈췄어요: ${e instanceof Error ? e.message : String(e)}`;
+    await deployTell(config, { outcome: "error", text: `[배포] ${why}`.slice(0, 400) }).catch(() => undefined);
     process.exitCode = 1;
   }
 };

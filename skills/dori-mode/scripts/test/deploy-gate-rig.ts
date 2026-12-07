@@ -1,5 +1,6 @@
 /** A fake live checkout and services for the deploy gate tests. */
 import { type DeployDeps, deploy } from "../src/deploy-gate.ts";
+import type { TellLine } from "../src/deploy-tell.ts";
 import type { EvalResult } from "../src/live-eval.ts";
 import type { Ran } from "../src/run.ts";
 
@@ -29,6 +30,7 @@ export const rig = (o: RigOptions = {}) => {
   let merged = false;
   const git: string[][] = [];
   const told: string[] = [];
+  const outcomes: { outcome: string; to: string }[] = [];
   const state = new Map<string, string>(o.blocked ? [["deploy-blocked", o.blocked]] : []);
   let restarts = 0;
   const deps: DeployDeps = {
@@ -56,7 +58,7 @@ export const rig = (o: RigOptions = {}) => {
     },
     settle: async () => undefined,
     evaluate: async () => o.results ?? [{ name: "도리톡", status: "pass", detail: "ok", ms: 1000 }],
-    tell: async (t) => void told.push(t),
+    tell: async (t: TellLine) => void (told.push(t.text), outcomes.push({ outcome: t.outcome, to: t.to })),
     state: { read: (n) => state.get(n), write: (n, v) => void state.set(n, v) },
     lock: () => (o.locked ? undefined : () => undefined),
     install: async () => o.installFails,
@@ -65,7 +67,7 @@ export const rig = (o: RigOptions = {}) => {
   const setHead = (h: string): void => {
     head = h;
   };
-  return { deps, git, told, state, head: () => head, setHead, restarts: () => restarts };
+  return { deps, git, told, outcomes, state, head: () => head, setHead, restarts: () => restarts };
 };
 
 export const go = (r: ReturnType<typeof rig>, force = false, evaluate = true) =>

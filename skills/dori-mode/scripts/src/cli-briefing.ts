@@ -1,5 +1,5 @@
 /** dori briefing [--no-send]: the morning briefing from Dori's own records, sent to the owner's Telegram. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   type Briefing,
@@ -51,6 +51,15 @@ const files = (dir: string, ext: string): string[] =>
         .filter((f) => f.endsWith(ext))
         .map((f) => join(dir, f))
     : [];
+
+/** Deploys that went live since the last briefing (deploy-tell.ts keeps them out of 도리방); cleared once sent. */
+export const deployBriefing = (state: string): { readonly lines: string[]; readonly clear: () => void } => {
+  const path = join(state, "deploy-tell-briefing.jsonl");
+  return {
+    lines: existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : [],
+    clear: () => rmSync(path, { force: true }),
+  };
+};
 
 type Lane = {
   key?: string;
@@ -149,6 +158,7 @@ const briefing: Command = async ({ values, config }) => {
   const since = Math.max(Date.parse(lastAt ?? "") || 0, now.getTime() - MAX_WINDOW_MS);
   const chat = (config as { chatLanes?: readonly string[] }).chatLanes ?? [];
   const open = openItems(home);
+  const deploys = deployBriefing(config.stateDir);
   let weather: string | undefined;
   if (cfg.weatherArgv?.length) {
     const r = await run([...cfg.weatherArgv], { timeoutMs: 60_000 });
@@ -162,6 +172,7 @@ const briefing: Command = async ({ values, config }) => {
     alerts: readQueue(config).map((q) => `${q.source}: ${q.text}`),
     approvals: open.map((o) => (o.decision ? `${o.title}: ${o.decision}` : o.title)),
     fixes: pendingFixes(config).map((p) => fixLine(p.key, p.result)),
+    deploys: deploys.lines,
     ...(() => {
       const c = monthCost(config.sessionsDir, now);
       return c ? { cost: c } : {};
@@ -188,6 +199,7 @@ const briefing: Command = async ({ values, config }) => {
   writeFileSync(statePath, JSON.stringify({ at: now.toISOString() }));
   console.log("BRIEFING_SENT");
   clearQueue(config);
+  deploys.clear();
   const buttons = await sendApprovals(
     config,
     open.map((o) => ({ id: o.id, label: buttonLabel(o) })),
