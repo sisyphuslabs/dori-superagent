@@ -59,8 +59,13 @@ test("upstream apply pushes the sync branch onto the deploy branch, then starts 
 test("the 맥손 tab pattern matches every documented way it is launched, and nothing else", async () => {
   const { MAC_SERVE } = await import("../src/deploy-restart.ts");
   const re = new RegExp(MAC_SERVE);
-  for (const cmd of ["dori-skill mac serve", "dori mac serve", "/Users/x/.bun/bin/bun /x/src/cli.ts mac serve"])
+  for (const cmd of [
+    "/Users/x/.bun/bin/bun /x/src/cli.ts mac serve",
+    "bun /x/bin/dori.js mac serve",
+    "/Users/x/.bun/bin/bun run /x/src/cli.ts mac serve",
+  ])
     expect(re.test(cmd)).toBe(true);
-  expect(re.test("dori-skill mac serve --help")).toBe(false);
-  expect(re.test("dori-skill mac selftest")).toBe(false);
+  expect(re.test("/Users/x/.bun/bin/bun /x/src/cli.ts mac serve --help")).toBe(false);
+  expect(re.test("bun /x/src/cli.ts mac selftest")).toBe(false);
+  expect(re.test("/Users/x/.local/bin/hc send t75 cd '/Users/x/.dori-superagent' && dori-skill mac serve")).toBe(false);
 });

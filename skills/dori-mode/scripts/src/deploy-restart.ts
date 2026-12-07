@@ -28,13 +28,21 @@ export const macWorking = (config: DoriConfig): boolean => {
   }
 };
 
-/** How the 맥손 tab is found, however it was launched (`dori-skill mac serve`, `dori mac serve`, `bun …/cli.ts mac serve`). */
-export const MAC_SERVE = "mac serve$";
+/**
+ * How the 맥손 tab is found, however it was launched: `dori-skill mac serve` and `dori mac serve` both exec into
+ * `bun …/cli.ts mac serve` / `bun …/dori.js mac serve`. Only a bun process counts, so the `hc send <t> "… mac serve"`
+ * that mac-hand runs for a moment is never taken for a serve that came back.
+ */
+export const MAC_SERVE = "^([^ ]*/)?bun .* mac serve$";
+const MAC_WAIT_MS = 240_000;
+const MAC_KICK_MS = 30_000;
+const MAC_POLL_MS = 5_000;
 
 /** What restarting touches, injectable so the tests drive it without launchctl or a real 맥손 tab. */
 export type RestartIo = {
   readonly run: typeof run;
   readonly sleep: (ms: number) => Promise<void>;
+  readonly now: () => number;
   readonly macWorking: () => boolean;
   /** Marks the 맥손 tab as still on the old code (or clears the mark), so 맥손 머리 skips instead of testing old code. */
   readonly macStale: (stale: boolean) => void;
@@ -46,6 +54,7 @@ export const macStalePath = (config: DoriConfig): string => macDir(config, "stal
 const realIo = (config: DoriConfig): RestartIo => ({
   run,
   sleep: (ms) => Bun.sleep(ms),
+  now: () => Date.now(),
   macWorking: () => macWorking(config),
   macStale: (stale) =>
     stale
@@ -126,14 +135,22 @@ const restartMac = async (io: RestartIo, uid: number, disabled: string, stuck: s
   const old = new Set(await pids());
   await io.run(["pkill", "-f", pattern], { timeoutMs: 10_000 });
   for (let i = 0; i < 20 && (await pids()).some((p) => old.has(p)); i++) await io.sleep(500);
-  for (let i = 0; i < 9; i++) {
-    await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: 30_000 });
-    await io.sleep(10_000);
+  // mac-hand may first have to open Herdr or a new tab: wait up to MAC_WAIT_MS of wall-clock time (a kickstart runs the
+  // script, which can itself take a while), kickstarting again once MAC_KICK_MS has passed since the last one.
+  const start = io.now();
+  let kicked = Number.NEGATIVE_INFINITY;
+  while (io.now() - start < MAC_WAIT_MS) {
+    if (io.now() - kicked >= MAC_KICK_MS) {
+      kicked = io.now();
+      await io.run(["launchctl", "kickstart", `gui/${uid}/com.dori.mac-hand`], { timeoutMs: MAC_KICK_MS });
+    }
+    await io.sleep(MAC_POLL_MS);
     const now = await pids();
     if (now.length && !now.some((p) => old.has(p))) return io.macStale(false);
   }
   io.macStale(true);
-  stuck.push("mac serve (맥손 탭)");
+  const survived = (await pids()).some((p) => old.has(p));
+  stuck.push(`mac serve (맥손 탭: ${survived ? "옛 serve 가 안 꺼짐" : "새로 안 뜸"})`);
 };
 
 /** `bun install` in the live checkout and the skill, as the upstream sync does after a merge. */

@@ -17,12 +17,17 @@ const mac = (o: {
   busy?: boolean;
   hand?: "ok" | "off";
   comesBack?: boolean;
+  backAfterMs?: number;
+  survives?: boolean;
+  kickMs?: number;
 }) => {
   const ran: string[][] = [];
   let tab = o.tab === "up";
   let pid = 100;
   let loopRuns = 0;
   let stale: boolean | undefined;
+  let clock = 0;
+  const kicks: number[] = [];
   const io: RestartIo = {
     run: async (argv) => {
       ran.push([...argv]);
@@ -31,7 +36,9 @@ const mac = (o: {
       if (cmd === "launchctl" && sub === "print-disabled")
         return ok(`"com.dori.off" => disabled${o.hand === "off" ? '\n"com.dori.mac-hand" => disabled' : ""}`);
       if (cmd === "launchctl" && sub === "kickstart" && label === "com.dori.mac-hand") {
-        if (o.comesBack !== false) {
+        kicks.push(clock);
+        clock += o.kickMs ?? 0;
+        if (o.comesBack !== false && clock >= (o.backAfterMs ?? 0)) {
           tab = true;
           pid++;
         }
@@ -52,18 +59,22 @@ const mac = (o: {
       if (cmd === "plutil") return argv.includes("raw") ? ok(o.keepAlive ?? "true") : ok();
       if (cmd === "pgrep") return tab ? ok(String(pid)) : no();
       if (cmd === "pkill") {
+        if (o.survives) return ok();
         tab = false;
         return ok();
       }
       return ok();
     },
-    sleep: async () => undefined,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    now: () => clock,
     macWorking: () => o.busy === true,
     macStale: (s) => {
       stale = s;
     },
   };
-  return { io, ran, stale: () => stale };
+  return { io, ran, kicks, stale: () => stale };
 };
 
 const cfg = defaultConfig("/tmp/dori-test-home");
@@ -100,7 +111,30 @@ test("a 맥손 tab that could not be brought back (mac-hand off) is not stopped 
 
 test("a 맥손 tab that was stopped and does not come back is stuck", async () => {
   const m = mac({ labels: {}, tab: "up", comesBack: false });
-  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭)"]);
+  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 새로 안 뜸)"]);
+});
+
+test("an old serve that outlives the stop is named as such, not as a tab that did not come back", async () => {
+  const m = mac({ labels: {}, tab: "up", survives: true, comesBack: false });
+  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 옛 serve 가 안 꺼짐)"]);
+  expect(m.stale()).toBe(true);
+});
+
+test("a 맥손 tab that needs a new tab (back only after 150s) still comes back: kickstart every 30s, up to 4 minutes", async () => {
+  const m = mac({ labels: {}, tab: "up", backAfterMs: 150_000 });
+  expect(await restartAll(cfg, [], m.io)).toEqual([]);
+  expect(m.stale()).toBe(false);
+  const gaps = m.kicks.slice(1).map((t, i) => t - (m.kicks[i] ?? 0));
+  expect(gaps.every((g) => g === 30_000)).toBe(true);
+});
+
+test("a 맥손 tab that never comes back is given up after 4 minutes of wall-clock time, even if launchctl itself is slow to answer", async () => {
+  const m = mac({ labels: {}, tab: "up", comesBack: false, kickMs: 20_000 });
+  expect(await restartAll(cfg, [], m.io)).toEqual(["mac serve (맥손 탭: 새로 안 뜸)"]);
+  const gaps = m.kicks.slice(1).map((t, i) => t - (m.kicks[i] ?? 0));
+  expect(gaps.every((g) => g >= 30_000)).toBe(true);
+  expect(m.kicks.at(-1)).toBeLessThan(240_000);
+  expect(m.kicks.length).toBeLessThanOrEqual(8);
 });
 
 test("no 맥손 tab on this Mac: nothing to restart, nothing stuck", async () => {

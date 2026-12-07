@@ -13,7 +13,7 @@ TAB="맥손"
 DIR="$HOME/.dori-superagent"
 CMD="${MAC_HAND_CMD:-dori-skill mac serve}"
 
-say() { printf '%s\n' "$*"; }
+say() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
 
 [ -x "$APP" ] || { say "herdr-app 이 없어: $APP" >&2; exit 1; }
 [ -x "$HC" ] || { say "hc 가 없어: $HC" >&2; exit 1; }
