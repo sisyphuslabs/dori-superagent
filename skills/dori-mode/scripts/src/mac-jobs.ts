@@ -12,7 +12,9 @@ import { approvalText, dangerousSteps, isConsentApp, type MacTask, macCallback, 
 import { enginePath, openEngine } from "./mac-engine.ts";
 import { type RunResult, runTask } from "./mac-run.ts";
 import type { ThinkConfig } from "./mac-think.ts";
+import { codeAgain } from "./mac-code.ts";
 import { pressAgain } from "./mac-web.ts";
+import { smsDeps } from "./sms.ts";
 
 export type MacConfig = {
   /** The engine binary; the newest one OmO installed when unset. */
@@ -65,7 +67,13 @@ export const hidIdleMs = (): number => {
 export const execute = async (config: DoriConfig, task: MacTask, photos = true): Promise<RunResult> => {
   if (task.web) {
     if (isStopped(config)) return { ok: false, shown: [], note: '도리방 "멈춰"로 멈췄어요', waited: 0 };
-    const r = await pressAgain((cmd) => sendCmd(config, cmd), task.web).catch((e: unknown) => ({
+    const b = (cmd: Parameters<typeof sendCmd>[1]) => sendCmd(config, cmd);
+    const { code } = task.web;
+    const stop = () => isStopped(config);
+    const again = code
+      ? codeAgain(b, task.web, { ...smsDeps(config, code.since, stop), from: code.from })
+      : pressAgain(b, task.web);
+    const r = await again.catch((e: unknown) => ({
       ok: false,
       note: `도리 손 다리에 못 붙었어요: ${e instanceof Error ? e.message : String(e)}`,
     }));
@@ -140,7 +148,7 @@ export const submit = async (
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Submitted> => {
   const id = newId();
-  const danger = isConsentApp(task.app) ? [...task.steps] : dangerousSteps(task.steps);
+  const danger = isConsentApp(task.app) || task.web?.code ? [...task.steps] : dangerousSteps(task.steps);
   if (danger.length && !approved) {
     writeFileSync(macDir(config, "pending", `${id}.json`), JSON.stringify({ id, task, send }));
     const bot = dorichatBot(config);

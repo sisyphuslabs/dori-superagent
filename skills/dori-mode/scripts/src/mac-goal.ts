@@ -23,7 +23,7 @@ import type { Engine } from "./mac-engine.ts";
 import { photo, type RunOpts } from "./mac-run.ts";
 import type { Thought } from "./mac-think.ts";
 import { askCaptcha, type TabSeen, tabPage } from "./mac-captcha.ts";
-import { doWeb, NO_PAGE, type WebDeps, type WebResult, webTurn, webView } from "./mac-web.ts";
+import { doWeb, NO_PAGE, type WebDeps, type WebResult, webCtx, webTurn, webView } from "./mac-web.ts";
 
 export type GoalDeps = RunOpts &
   WebDeps & {
@@ -198,7 +198,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       history,
       w ? [w.title, ...titles.filter((t) => t !== w.title)] : [],
       w ? (d.tips?.(w.app) ?? []) : [],
-      onWeb ? (seen.page ? webView(seen.page) : "(페이지를 아직 못 읽었어요)") : undefined,
+      onWeb ? (seen.page ? webView(seen.page, d.codeSince !== undefined) : "(페이지를 아직 못 읽었어요)") : undefined,
     );
     const thought = await d.think(tier, q);
     const dec = "text" in thought ? parseDecision(thought.text) : undefined;
@@ -232,7 +232,7 @@ export const runGoal = async (e: Engine, goal: string, d: GoalDeps): Promise<Goa
       title = act.do === "look" ? act.window : undefined;
     if (!web) app = act.app;
     const r: WebResult = web
-      ? await doWeb(act, { browser: d.browser, tab, page: seen.page, hold: d.hold, stopped: d.stopped, login: d.login })
+      ? await doWeb(act, webCtx(d, tab, seen.page))
       : await doAct(e, act, { ...d, wins, ...(w ? { shown: w } : {}), snapshot, windows, typed });
     if (web && r.tab !== undefined) tab = r.tab;
     onWeb = web && tab !== undefined;

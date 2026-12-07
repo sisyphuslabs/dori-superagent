@@ -24,6 +24,7 @@ import { askOmoProvider, withImage } from "./omo-provider.ts";
 import { run } from "./run.ts";
 
 type Learned = Record<string, MacTask>;
+const loginHelpers = { activate: safariToFront, frontApp: frontBundle, click: handClick };
 const learnedPath = (config: DoriConfig): string => macDir(config, "learned.json");
 const readLearned = (config: DoriConfig): Learned =>
   existsSync(learnedPath(config)) ? (JSON.parse(readFileSync(learnedPath(config), "utf8")) as Learned) : {};
@@ -100,6 +101,8 @@ const runQuick = async (
 };
 
 export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResult & { replayed: boolean }> => {
+  /** 인증번호는 이 일을 시작한 뒤 온 문자만 쓴다. */
+  const since = Date.now();
   const c = macConfig(config);
   const path = enginePath(c.engine);
   const empty = { history: [], tiers: [], held: false, replayed: false };
@@ -164,16 +167,11 @@ export const doGoal = async (config: DoriConfig, goal: string): Promise<GoalResu
       browser,
       waitCaptcha: (url, stillUp) => waitCaptcha(config, url, stillUp),
       login: async (tabId) => {
-        const r = await loginFront(engine, tabId, {
-          ...base,
-          browser,
-          activate: safariToFront,
-          frontApp: frontBundle,
-          click: handClick,
-        });
+        const r = await loginFront(engine, tabId, { ...base, ...loginHelpers, browser });
         front ??= r.front;
         return r;
       },
+      codeSince: since,
     });
     if (front) await run(["open", "-b", front], { timeoutMs: 10_000 });
     if (g.ok && g.recipe)

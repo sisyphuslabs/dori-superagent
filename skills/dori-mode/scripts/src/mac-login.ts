@@ -10,6 +10,7 @@ import type { Engine } from "./mac-engine.ts";
 import { findRef, type Win } from "./mac.ts";
 import { OWNER_IDLE_MS } from "./mac-run.ts";
 import { run } from "./run.ts";
+import { hasCode, type SmsFetch, waitSms } from "./sms.ts";
 
 export type LoginDeps = {
   readonly browser: Browser;
@@ -123,6 +124,72 @@ export const handClick = async (x: number, y: number): Promise<void> => {
       timeoutMs: 180_000,
     });
   await run([bin, String(Math.round(x)), String(Math.round(y))], { timeoutMs: 10_000 });
+};
+
+export const CODE_FIELD = /인증|verification|one-time|otp|보안 ?코드/i;
+/** A field that asks for where the code goes (phone, email), not for the code itself. */
+const NOT_CODE = /전화|휴대|핸드폰|폰 ?번호|phone|mobile|이메일|e-?mail|메일|아이디|\bid\b/i;
+const isCodeInput = (kind: string): boolean => /input:(text|tel|number|one-time-code)$/.test(kind);
+
+/** 인증번호를 넣을 칸: 이름이 인증·verification 류이고, 전화·이메일 칸이 아니며, 암호·검색이 아닌 글자 칸. */
+export const codeField = (page: {
+  readonly items: readonly { readonly ref: string; readonly kind: string; readonly label: string }[];
+}): string | undefined =>
+  page.items.find((i) => CODE_FIELD.test(i.label) && !NOT_CODE.test(i.label) && isCodeInput(i.kind))?.ref;
+
+export type CodeDeps = {
+  readonly browser: Browser;
+  /** 이 일에서 인증번호를 받기 시작하는 때(ms): 그 전 문자는 쓰지 않는다. */
+  readonly since: number;
+  /** 보낸 이(번호·이름 일부): 주면 그 보낸 이의 문자만 쓴다. */
+  readonly from?: string;
+  readonly latest: SmsFetch;
+  readonly ask: (text: string) => Promise<void>;
+  /** 도리방 "멈춰": 기다리던 중이면 바로 그만둔다. */
+  readonly stopped?: () => boolean;
+};
+
+export const noSmsText = (label: string, secs: number): string =>
+  `맥손이 "${label}" 칸에 넣을 인증번호를 ${secs}초 기다렸는데 문자가 안 왔어요. 아이폰 단축어가 켜져 있는지 보고, 사파리 그 탭의 칸에 번호를 직접 넣어 주세요.`;
+/** The door could not be asked: the Shortcut is not the problem, the Mac's hub key or the Worker is. */
+export const smsErrorText = (label: string, why: string): string =>
+  `맥손이 "${label}" 칸에 넣을 인증번호를 도리톡 대문에서 못 꺼냈어요: ${why}. 사파리 그 탭의 칸에 번호를 직접 넣어 주세요.`;
+
+/** 인증번호 칸: 이 일을 시작한 뒤 온 문자의 번호를 넣는다. 1분 안에 없거나, 대문에 못 물으면 도리방에 그 까닭을 알리고 멈춘다. */
+export const fillCode = async (
+  tabId: number,
+  ref: string,
+  label: string,
+  d: CodeDeps,
+  o: { readonly waitMs?: number; readonly tickMs?: number; readonly sleep?: (ms: number) => Promise<void> } = {},
+): Promise<LoginResult> => {
+  const waitMs = o.waitMs ?? 60_000;
+  const range = { since: d.since, ...(d.from ? { from: d.from } : {}) };
+  let hit: Awaited<ReturnType<typeof waitSms>>;
+  try {
+    hit = await waitSms(d.latest, range, {
+      ...o,
+      waitMs,
+      accept: hasCode,
+      ...(d.stopped ? { stopped: d.stopped } : {}),
+    });
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    await d.ask(smsErrorText(label, why));
+    return {
+      ok: false,
+      result: `인증번호를 못 꺼냈어요(${why}). "${label}" 칸은 지브가 넣어야 해요 (도리방에 알렸어요)`,
+    };
+  }
+  if (!hit?.code) {
+    if (d.stopped?.()) return { ok: false, result: '도리방 "멈춰"로 인증번호 기다리기를 멈췄어요' };
+    await d.ask(noSmsText(label, Math.round(waitMs / 1000)));
+    return { ok: false, result: `인증번호 문자가 안 와서 "${label}" 칸은 지브가 넣어야 해요 (도리방에 물었어요)` };
+  }
+  const r = await d.browser({ op: "type", args: { tabId, ref, text: hit.code } });
+  return r.ok
+    ? { ok: true, result: `문자 속 인증번호를 "${label}" 칸에 넣었어요 (${hit.from || "보낸 이 없음"})` }
+    : { ok: false, result: `인증번호 칸에 못 넣었어요: ${r.error ?? ""}`.trim() };
 };
 
 export const loginFront = async (e: Engine, tabId: number, d: LoginDeps): Promise<LoginResult> => {

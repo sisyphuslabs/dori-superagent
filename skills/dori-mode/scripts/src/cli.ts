@@ -23,6 +23,7 @@ import { routeCommands } from "./cli-route.ts";
 import { shortsCommands } from "./cli-shorts.ts";
 import { snsCommands } from "./cli-sns.ts";
 import { ConfigError, loadConfig } from "./config.ts";
+import { smsCommands } from "./cli-sms.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
 import { LaunchError } from "./launch.ts";
@@ -104,6 +105,8 @@ const USAGE = `dori <command> [options]
   mac stop | resume                    the stop switch (도리방 "멈춰" / "재개"); the chord ctrl+alt+shift+escape stops too
   browser serve | tabs | open --url U | go --url U | snapshot | text | click --ref eN | type --ref eN --text T [--submit] | scroll | back
                                        도리 손: the Safari extension hand in the owner's Safari (127.0.0.1 bridge)
+  sms latest [--since T] [--from S] [--wait] [--wait-min N]
+                                       newest iPhone-Shortcut SMS on the doritalk Worker (hub key); --wait asks up to 1 min
   connect list | <service>             원격 MCP 연결: mcp.json 에 넣고, 도리방 [연결] 버튼 → 서비스 로그인·허용 →
                                        도리톡 Worker 콜백 → auth-complete → 도구가 올라왔는지 확인 (폰·맥 어디서든)
   mac selftest [--report] | serve      6×7 on Calculator; serve is the 맥손 tab (queue + daily self-test)
@@ -188,6 +191,9 @@ const flags = parseArgs({
     tab: { type: "string" },
     submit: { type: "boolean" },
     "wait-min": { type: "string" },
+    wait: { type: "boolean" },
+    since: { type: "string" },
+    from: { type: "string" },
     "no-room": { type: "boolean" },
     only: { type: "string" },
     force: { type: "boolean" },
@@ -221,6 +227,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...browserCommands,
   ...connectCommands,
   ...evalCommands,
+  ...smsCommands,
   ...fixerCommands,
   ...vaultCommands,
 };
