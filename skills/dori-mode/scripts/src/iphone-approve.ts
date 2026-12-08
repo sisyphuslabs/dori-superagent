@@ -1,10 +1,9 @@
 /**
- * The approval the iPhone hand (agent_iphone, ~/Desktop/아빠/devin/iphone-control) waits on before a pay, transfer,
- * delete, post, message send or settings change: the hold goes to `state/iphone/pending`, 도리방 gets the phone's
- * screen (when given) and [진행]/[버리기] (`ip:go|drop:<id>`), and the listener (cli-dorichat.ts → decideIphone)
- * writes the owner's answer to `state/iphone/decided/<id>`. The holds are kept apart from 맥손's on purpose: nothing
- * but the owner's press in 도리방 (no `mac approve`, no other command) can answer one. Only 진행 is a yes; 버리기, ten minutes without a press, 멈춰 and
- * any failure on the way are all a no, so nothing goes ahead without the owner.
+ * The approval the iPhone hand (Derrors iphone-control, through the bridge in ~/Desktop/아빠/devin/iphone-control) waits on
+ * before a pay, transfer, delete, post, message send or settings change: the hold goes to `state/iphone/pending`, 도리방 gets
+ * the phone's screen (when given) and [진행]/[버리기] (`ip:go|drop:<id>`), and the listener (cli-dorichat.ts → decideIphone)
+ * writes the owner's answer to `state/iphone/decided/<id>`, apart from 맥손's: only the owner's press in 도리방 answers one.
+ * Only 진행 is a yes; the owner's 버리기 (printed IPHONE_DROPPED), ten minutes, 멈춰 and any failure are all a no.
  */
 import {
   existsSync,
@@ -101,6 +100,7 @@ export const iphoneText = (id: string, a: IphoneAsk, minutes: number): string =>
 const take = (path: string): string => {
   const v = readFileSync(path, "utf8").trim();
   rmSync(path, { force: true });
+  if (v === "drop") console.log(`IPHONE_DROPPED ${basename(path)}`); // the owner's own no: a caller may act on it as one
   return v;
 };
 

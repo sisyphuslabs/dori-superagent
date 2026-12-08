@@ -82,3 +82,43 @@ test("only a photo in the hand's own dori-iphone- temp folder is deleted", () =>
   expect(ownShot(join(import.meta.dir, "iphone-approve.test.ts"))).toBe(false);
   expect(ownShot("/nope/missing.png")).toBe(false);
 });
+
+/** What askIphone printed: a caller tells the owner's 버리기 (IPHONE_DROPPED) from a question that failed. */
+const said = async <T>(f: () => Promise<T>): Promise<{ ok: T; lines: string[] }> => {
+  const lines: string[] = [];
+  const was = console.log;
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    return { ok: await f(), lines };
+  } finally {
+    console.log = was;
+  }
+};
+
+test("only the owner's 버리기 prints IPHONE_DROPPED: ten minutes and a 도리방 that cannot be reached never do", async () => {
+  const { config } = world();
+  const l = listener();
+  const dropped = await said(() =>
+    askIphone(
+      config,
+      { kind: "결제", target: "결제 버튼" },
+      bot(async (sent, tick) => {
+        if (tick === 2) await quietly(() => press(config, l.tg, `ip:drop:${idOf(sent)}`));
+      }).deps,
+    ),
+  );
+  expect(dropped.ok).toBe(false);
+  expect(dropped.lines.some((x) => x.startsWith("IPHONE_DROPPED "))).toBe(true);
+  const late = await said(() => askIphone(config, { kind: "삭제", target: "사진 삭제" }, bot().deps));
+  expect(late.ok).toBe(false);
+  expect(late.lines.some((x) => x.startsWith("IPHONE_DROPPED"))).toBe(false);
+  const broken = await said(() =>
+    askIphone(
+      config,
+      { kind: "게시", target: "올리기" },
+      { ...bot().deps, say: async () => Promise.reject(new Error("502")) },
+    ),
+  );
+  expect(broken.lines.some((x) => x.startsWith("IPHONE_DROPPED"))).toBe(false);
+  expect(broken.lines.some((x) => x.startsWith("IPHONE_APPROVE_ERROR"))).toBe(true);
+});
