@@ -89,8 +89,8 @@ test("인증번호 칸: 이름이 인증·verification 류이고 글자 칸인 �
     { ref: "e5", kind: "input:text", label: "인증 메일 주소" },
     { ref: "e3", kind: "input:text", label: "인증번호 6자리" },
   ];
-  expect(codeField({ items })).toBe("e3");
-  expect(codeField({ items: [items[0]!, items[1]!] })).toBeUndefined();
+  expect(codeField({ items })).toEqual({ ref: "e3" });
+  expect(codeField({ items: [items[0]!, items[1]!] })).toEqual({});
 });
 
 const codePage: WebPage = {
@@ -138,14 +138,14 @@ test("code op: 보낸 이(from)를 받아 도리방 승인을 걸고, 그 자리
         url: codePage.url,
         label: "인증번호",
         kind: "input:text",
-        code: { since: 1_000, from: "네이버" },
+        code: { since: 1_000, from: "네이버", ref: "e1" },
       },
     },
   ]);
   expect(approvalText("x", held[0]!, held[0]!.steps)).toContain('"네이버" 문자 속 인증번호 → "인증번호" 칸');
   expect(w.sent).toHaveLength(0);
-  expect(webView(codePage, true)).toContain("verification-code field");
-  expect(webView(codePage)).not.toContain("verification-code field");
+  expect(webView(codePage, true)).toContain("a code field is here");
+  expect(webView(codePage)).not.toContain("a code field is here");
 });
 
 test("code op: 칸이 없거나, 문자 도구가 없거나, from 이 없으면 승인도 걸지 않는다", async () => {
@@ -177,6 +177,7 @@ test("fillCode: 이 일을 시작한 때(since)로 문자를 묻고, 번호를 �
       return r.since === 1_000 ? hit() : null;
     },
     ask: async (t) => void asked.push(t),
+    stillEmpty: async () => true,
   });
   expect(ok.ok).toBe(true);
   expect(ok.result).toContain("인증번호");
@@ -193,7 +194,14 @@ test("fillCode: 기다려도 문자가 없으면 도리방에 '문자 안 옴'�
     7,
     "e1",
     "인증번호",
-    { browser: w.browser, since: 1, from: "네이버", latest: async () => null, ask: async (t) => void asked.push(t) },
+    {
+      browser: w.browser,
+      since: 1,
+      from: "네이버",
+      latest: async () => null,
+      ask: async (t) => void asked.push(t),
+      stillEmpty: async () => true,
+    },
     { waitMs: 0 },
   );
   expect(r.ok).toBe(false);

@@ -104,6 +104,7 @@ test("fillCode: 대문에 못 물으면 '문자 안 옴'이 아니라 그 까닭
         throw new Error("허브 열쇠가 없어요 (키체인 doritalk-hub-key 또는 DORITALK_HUB_KEY)");
       },
       ask: async (t) => void asked.push(t),
+      stillEmpty: async () => true,
     },
     { waitMs: 60_000, sleep: async () => undefined },
   );
@@ -126,6 +127,7 @@ test("fillCode: 대문에 못 물으면 '문자 안 옴'이 아니라 그 까닭
         return null;
       },
       ask: async (t) => void asked.push(t),
+      stillEmpty: async () => true,
       stopped: () => true,
     },
     { waitMs: 60_000, sleep: async () => undefined },

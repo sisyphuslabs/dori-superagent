@@ -13,7 +13,7 @@ import { enginePath, foregroundGranted, openEngine } from "./mac-engine.ts";
 import { type RunResult, runTask } from "./mac-run.ts";
 import type { ThinkConfig } from "./mac-think.ts";
 import { codeAgain } from "./mac-code.ts";
-import { pressAgain } from "./mac-web.ts";
+import { pressAgain, readPage, type WebItem } from "./mac-web.ts";
 import { smsDeps } from "./sms.ts";
 
 export type MacConfig = {
@@ -71,7 +71,15 @@ export const execute = async (config: DoriConfig, task: MacTask, photos = true):
     const { code } = task.web;
     const stop = () => isStopped(config);
     const again = code
-      ? codeAgain(b, task.web, { ...smsDeps(config, code.since, stop), from: code.from })
+      ? codeAgain(b, task.web, {
+          ...smsDeps(config, code.since, stop),
+          from: code.from,
+          stillEmpty: async (tabId: number, ref: string) => {
+            const same = (i: WebItem) => i.ref === ref && i.label === task.web?.label && i.kind === task.web?.kind;
+            const box = (await readPage(b, tabId))?.items.filter(same)[0];
+            return box ? box.filled !== true : false;
+          },
+        })
       : pressAgain(b, task.web);
     const r = await again.catch((e: unknown) => ({
       ok: false,

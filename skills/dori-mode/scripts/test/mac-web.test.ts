@@ -93,7 +93,10 @@ test("only a search box is submitted from typing; a password field is never type
   const f = fake();
   const c = { browser: f.browser, hold: async () => undefined, stopped: () => false, tab: 7, page: page() };
   expect((await doWeb({ do: "web", op: "type", ref: "e1", text: "bun", submit: true }, c)).ok).toBe(true);
-  expect(f.sent[0]).toEqual({ op: "type", args: { tabId: 7, ref: "e1", text: "bun", submit: true } });
+  expect(f.sent.find((x) => x.op === "type")).toEqual({
+    op: "type",
+    args: { tabId: 7, ref: "e1", text: "bun", submit: true },
+  });
   const chat = await doWeb({ do: "web", op: "type", ref: "e2", text: "좋아요", submit: true }, c);
   expect(chat.ok).toBe(false);
   expect(chat.result).toContain("검색 칸이 아니면");

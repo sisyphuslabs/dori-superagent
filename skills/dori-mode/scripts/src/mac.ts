@@ -17,7 +17,7 @@ export type MacTask = {
   readonly web?: WebHold;
 };
 export type WebHold = Readonly<{ tabId: number; url: string; label: string; kind: string; code?: SmsHold }>;
-type SmsHold = Readonly<{ since: number; from: string }>;
+type SmsHold = Readonly<{ since: number; from: string; ref: string }>;
 
 /** Words on a control whose press cannot be taken back. "지우기" (clear) is not one: it only clears a field. */
 const DANGER =
