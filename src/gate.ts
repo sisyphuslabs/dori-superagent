@@ -71,7 +71,7 @@ export async function review(
       verdict,
       model: hook ? "hook" : (model ?? "default"),
       at: d.now(),
-      summary: res.stdout.trim().slice(-4000),
+      summary: res.stdout.trim(),
     });
     d.usage.record({ name: "dori.review_completed", verdict });
     return { verdict, sha };

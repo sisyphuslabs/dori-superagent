@@ -185,4 +185,18 @@ describe("review + merge gate", () => {
     expect((await review(deps, "o/r#74")).verdict).toBe("CLEAR");
     expect(await mergeGate(deps, "o/r#74", { dryRun: true })).toBe(`MERGE_OK o/r#74 head=${head} (dry run)`);
   });
+
+  test("a long review keeps findings printed first in the receipt summary alongside the verdict", async () => {
+    const { w, d } = setup();
+    gh(w, []);
+    const findings = Array.from({ length: 5 }, (_, i) => `- **MEDIUM** src/f${i + 1}.ts:${i + 1} problem ${i + 1}`);
+    const body = `${findings.join("\n")}\n\n${"explanation ".repeat(450)}\nVERDICT: BLOCK`;
+    w.reviewer = () => ({ code: 0, stdout: `\n${body}\n` });
+
+    expect((await review(d, "o/r#75")).verdict).toBe("BLOCK");
+    const receipt = d.store.receipt("o/r#75", head);
+    expect(receipt?.verdict).toBe("BLOCK");
+    for (const line of findings) expect(receipt?.summary).toContain(line);
+    expect(receipt?.summary).toBe(body);
+  });
 });
