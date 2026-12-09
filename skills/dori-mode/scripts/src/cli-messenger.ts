@@ -124,7 +124,9 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
   const ownerId = num("DORI_TELEGRAM_OWNER_ID");
   const groupChatId = process.env["DORI_TELEGRAM_GROUP_ID"] === undefined ? undefined : num("DORI_TELEGRAM_GROUP_ID");
   const topicId = process.env["DORI_TELEGRAM_TOPIC_ID"] === undefined ? undefined : num("DORI_TELEGRAM_TOPIC_ID");
-  console.log(`INBOUND_READY telegram owner=${ownerId} group=${groupChatId ?? "-"} topic=${topicId ?? "-"}`);
+  // The lead's monitor logs keep this line, so it says which filters are set, never the ids themselves.
+  const set = (v: number | undefined) => (v === undefined ? "-" : "set");
+  console.log(`INBOUND_READY telegram owner=set group=${set(groupChatId)} topic=${set(topicId)}`);
   await telegramInboundLoop(
     tg,
     store,

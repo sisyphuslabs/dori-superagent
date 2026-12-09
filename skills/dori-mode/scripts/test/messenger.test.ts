@@ -126,6 +126,19 @@ test("Telegram's retry_after in the error body is honored", async () => {
   expect(waited).toEqual([7000]);
 });
 
+test("a Telegram request that fails below HTTP names the method and error code, never the URL with the bot token", async () => {
+  const http: Http = async (req) => {
+    throw Object.assign(new TypeError(`ECONNRESET: socket closed for ${req.url}`), {
+      code: "ECONNRESET",
+      path: req.url,
+    });
+  };
+  const err = await new Telegram(http, sleeps().clock, "123:SECRET").send({ chatId: 1 }, "hi").catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(MessengerError);
+  expect(err).toMatchObject({ message: "telegram sendMessage: network error (ECONNRESET)", status: 0 });
+  expect(Bun.inspect(err)).not.toContain("SECRET");
+});
+
 test("a rich Telegram table escapes HTML and lines columns up inside one pre block", () => {
   expect(
     htmlTable(

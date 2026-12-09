@@ -1,5 +1,5 @@
 import type { Clock } from "../run.ts";
-import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
+import { guardText, type Http, type HttpRequest, type HttpResponse, MessengerError, withBackoff } from "./http.ts";
 
 export type TgTarget = { readonly chatId: number | string; readonly threadId?: number };
 
@@ -21,18 +21,22 @@ export class Telegram {
   ) {}
 
   async call<T = unknown>(method: string, params: Record<string, unknown>): Promise<T> {
-    const res = await withBackoff(
-      this.http,
-      this.clock,
-      {
-        method: "POST",
-        url: `${this.base}/bot${this.botToken}/${method}`,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(params),
-      },
-      undefined,
-      retryAfter,
-    );
+    const req: HttpRequest = {
+      method: "POST",
+      url: `${this.base}/bot${this.botToken}/${method}`,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    };
+    let res: HttpResponse;
+    try {
+      res = await withBackoff(this.http, this.clock, req, undefined, retryAfter);
+    } catch (e) {
+      // The URL carries the bot token, and a transport error keeps it (Bun's fetch error has it in `path`),
+      // so it is reported by its code alone.
+      const code = (e as { code?: unknown }).code;
+      const reason = typeof code === "string" ? code : "unknown";
+      throw new MessengerError(`telegram ${method}: network error (${reason})`, 0, reason);
+    }
     const body = JSON.parse(res.body || "{}") as {
       ok?: boolean;
       result?: T;
