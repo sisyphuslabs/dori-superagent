@@ -146,3 +146,40 @@ test("concurrent CLI adds from separate processes lose no item, in the record or
     state.done();
   }
 });
+
+test("worklog close and list refuse extra positional arguments without changing the record", async () => {
+  // Given one open worklog item.
+  const state = withState();
+  try {
+    const log = new Worklog(state.dir);
+    const item = log.add("Ship release", "slack:D1/8.1", T0);
+    const before = [readFileSync(log.path, "utf8"), readFileSync(log.markdownPath, "utf8")];
+    const invoke = cliIn(state.dir);
+    // When close or list is given extra positional words.
+    const badClose = await invoke("worklog", "close", item.id, "done", "for", "now", "--result", "shipped");
+    const badCloseAfterFlag = await invoke("worklog", "close", item.id, "--result", "shipped", "extra");
+    const badList = await invoke("worklog", "list", "open");
+    const badListAfterFlag = await invoke("worklog", "list", "--open", "extra");
+    // Then each fails with a usage error, prints nothing on stdout, and leaves the item open and files intact.
+    expect(badClose.code).toBe(1);
+    expect(badClose.out).toBe("");
+    expect(badClose.err).toContain("unexpected argument done");
+    expect(badCloseAfterFlag.code).toBe(1);
+    expect(badCloseAfterFlag.out).toBe("");
+    expect(badCloseAfterFlag.err).toContain("unexpected argument extra");
+    expect(badList.code).toBe(1);
+    expect(badList.out).toBe("");
+    expect(badList.err).toContain("unexpected argument open");
+    expect(badListAfterFlag.code).toBe(1);
+    expect(badListAfterFlag.out).toBe("");
+    expect(badListAfterFlag.err).toContain("unexpected argument extra");
+    expect(log.open().map((entry) => entry.id)).toEqual([item.id]);
+    expect([readFileSync(log.path, "utf8"), readFileSync(log.markdownPath, "utf8")]).toEqual(before);
+    // And valid close and list invocations still succeed.
+    expect((await invoke("worklog", "list", "--open")).code).toBe(0);
+    expect((await invoke("worklog", "close", item.id, "--result", "shipped")).code).toBe(0);
+    expect(log.open()).toEqual([]);
+  } finally {
+    state.done();
+  }
+});
