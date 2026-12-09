@@ -103,16 +103,28 @@ const HC_ADDRESS = /^t[0-9a-z]+$/;
 /** An omo-host session is named by its durable session id (a UUID), never by the host's per-epoch `rpc-N` handle. */
 const DURABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_SHAPES: Readonly<Record<RuntimeKind, RegExp>> = { herdr: BARE_HERDR, hc: HC_ADDRESS, "omo-host": DURABLE_ID };
+const REF_SHAPES: Readonly<Record<RuntimeKind, string>> = {
+  herdr: "herdr:w1:p3",
+  hc: "hc:t4q",
+  "omo-host": "omo-host:<uuid>",
+};
 const KINDS = Object.keys(ID_SHAPES) as RuntimeKind[];
+const prefixOf = (text: string): RuntimeKind | undefined => KINDS.find((k) => text.startsWith(`${k}:`));
 
 /** "herdr:w1:p3", "hc:t7", "omo-host:<uuid>", bare "w1:p3" (herdr). A bare "t7" is NOT a ref (it is a legal lane key); undefined otherwise. */
 export const parseRef: (text: string) => SessionRef | undefined = (text) => {
-  for (const runtime of KINDS) {
-    if (!text.startsWith(`${runtime}:`)) continue;
+  const runtime = prefixOf(text);
+  if (runtime !== undefined) {
     const id = text.slice(runtime.length + 1);
     return ID_SHAPES[runtime].test(id) ? { runtime, id } : undefined;
   }
   return BARE_HERDR.test(text) ? { runtime: "herdr", id: text } : undefined;
+};
+
+/** Expected shape (for example `hc:t4q`) when `text` starts with a known `<runtime>:` prefix that `parseRef` rejects. */
+export const malformedRefShape = (text: string): string | undefined => {
+  const runtime = prefixOf(text);
+  return runtime !== undefined && parseRef(text) === undefined ? REF_SHAPES[runtime] : undefined;
 };
 export const formatRef: (ref: SessionRef) => string = (ref) => `${ref.runtime}:${ref.id}`;
 /**
