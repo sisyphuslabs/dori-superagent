@@ -10,12 +10,18 @@ import { resolveTarget } from "./target.ts";
  * Only the CLI flag reaches here, never relayed content, and queued messages are never typed with it. If an agent
  * is in the pane, or appears before typing, the message takes the queued agent path instead.
  */
-export async function sendToShell(d: Deps, target: string, text: string, from: string): Promise<SendResult> {
+export async function sendToShell(
+  d: Deps,
+  target: string,
+  text: string,
+  from: string,
+  id?: string,
+): Promise<SendResult> {
   const ref = resolveTarget(d, target);
   const rt = d.runtimes.for(ref);
-  if ((await rt.probe(ref)).status !== "shell") return send(d, target, text, from);
+  if ((await rt.probe(ref)).status !== "shell") return send(d, target, text, from, id);
   if (await rt.typeIntoShell(ref, text)) return "DELIVERED";
-  d.store.enqueue(ref, { at: d.now(), from, text });
+  d.store.enqueue(ref, { at: d.now(), from, text, ...(id === undefined ? {} : { id }) });
   return "QUEUED";
 }
 

@@ -9,6 +9,11 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori ready <key> --text T --evidence LINK [--evidence LINK ...]
   dori send <lead|duty|key|pane> --text T     deliver now, or queue until the pane's agent is idle
                   [--to-shell]                operator only: type this one message into a pane with no agent
+                  [--id ID]                   the sender's name for this message, for dori interrupt --if-turn-from
+  dori interrupt <lead|duty|key|pane> --if-turn-from ID
+                                              press stop only if its current turn is the one message ID started:
+                                              INTERRUPTED, NOT_CURRENT (nothing touched), or QUEUED (taken out of
+                                              the inbox, never delivered)
   dori inbox list <pane|role|key>             queued entries: index, state (queued|typed|held), sender, time, first 60 chars
   dori inbox ack <pane|role|key> <index>      drop a held entry: it did reach the pane
   dori inbox resend <pane|role|key> <index>   release a held entry: the next flush delivers it

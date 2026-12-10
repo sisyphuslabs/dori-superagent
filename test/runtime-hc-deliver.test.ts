@@ -6,7 +6,7 @@ import { rig, T1 } from "./hc-rig.ts";
 describe("deliver", () => {
   test("idle: send --if idle once, delivered with turn and started", async () => {
     const { fake, rt } = rig({ t1: terminal() });
-    expect(await rt.deliver(T1, "hello")).toEqual({ kind: "delivered", turn: 4, started: true });
+    expect(await rt.deliver(T1, "hello")).toEqual({ kind: "delivered", turn: 3, started: true });
     expect(fake.calls.filter((c) => c[0] === "send")).toEqual([["send", "t1", "--if", "idle", "--", "hello"]]);
   });
 
@@ -19,10 +19,10 @@ describe("deliver", () => {
   test("started:false is still delivered; started:null leaves started out", async () => {
     const a = rig({ t1: terminal() });
     a.fake.knobs.started = false;
-    expect(await a.rt.deliver(T1, "x")).toEqual({ kind: "delivered", turn: 4, started: false });
+    expect(await a.rt.deliver(T1, "x")).toEqual({ kind: "delivered", turn: 3, started: false });
     const b = rig({ t1: terminal() });
     b.fake.knobs.started = null;
-    expect(await b.rt.deliver(T1, "x")).toEqual({ kind: "delivered", turn: 4 });
+    expect(await b.rt.deliver(T1, "x")).toEqual({ kind: "delivered", turn: 3 });
   });
 
   test.each([

@@ -60,9 +60,9 @@ describe("probe: the #62 screen check on hc", () => {
 });
 
 describe("deliver: idle read off the screen while hc still says working", () => {
-  test("sends with --if working, so the compare-and-send matches hc's own word, and lands", async () => {
+  test("sends with --if working, so the compare-and-send matches hc's own word, and lands naming no turn", async () => {
     const { fake, rt } = rig({ t1: omoWorking("omo-idle-live-monitors") });
-    expect((await rt.deliver(T1, "[READY] lane")).kind).toBe("delivered");
+    expect(await rt.deliver(T1, "[READY] lane")).toEqual({ kind: "delivered", started: true });
     expect(sends(fake.calls)).toEqual([["send", "t1", "--if", "working", "--", "[READY] lane"]]);
   });
 

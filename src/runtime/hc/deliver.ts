@@ -77,7 +77,11 @@ export async function deliver(
       failure: e instanceof Error ? new Error(scrub(e.message, text)) : detail,
     };
   }
-  const turn = typeof result["turn"] === "number" ? result["turn"] : undefined;
+  // hc's turn goes up each time the status leaves `working`. Text that went in while the word was idle or done starts
+  // the turn that number names; text that went into a `working` word (#178 live monitors, see above) joins a working
+  // stretch that later turns may share, so it names no turn of its own.
+  const into = result["status"];
+  const turn = typeof result["turn"] === "number" && (into === "idle" || into === "done") ? result["turn"] : undefined;
   const started = typeof result["started"] === "boolean" ? result["started"] : undefined;
   return { kind: "delivered", ...(turn === undefined ? {} : { turn }), ...(started === undefined ? {} : { started }) };
 }
