@@ -15,8 +15,8 @@ export const savedElsewhere = async (
   wt: string,
   checked: readonly string[],
 ): Promise<boolean> => {
-  const head = (await run(["git", "-C", wt, "rev-parse", "HEAD"])).out.trim();
-  if (!/^[0-9a-f]{40,64}$/.test(head)) return false;
+  const head = await gitLine(run, ["-C", wt, "rev-parse", "HEAD"]);
+  if (!head || !/^[0-9a-f]{40,64}$/.test(head)) return false;
   return (await mergedAtHead(run, wt, head)) || (await archivedAtHead(run, archiveDir, laneKey, wt, head, checked));
 };
 
@@ -30,19 +30,26 @@ const GITHUB_ORIGINS = [
   /^git@github\.com:([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/,
 ];
 
+/** Git's output with only its own final newline removed, so a value that starts or ends in whitespace is kept as is. */
+const gitLine = async (run: Runner, args: readonly string[]): Promise<string | undefined> => {
+  const r = await run(["git", ...args], { preserveOutput: true });
+  return r.code === 0 && r.out.endsWith("\n") ? r.out.slice(0, -1) : undefined;
+};
+
 const githubRepo = (url: string): string | undefined => {
+  if (/\s/.test(url)) return undefined;
   for (const form of GITHUB_ORIGINS) {
-    const [, owner, name] = form.exec(url.trim()) ?? [];
+    const [, owner, name] = form.exec(url) ?? [];
     if (owner && name && name !== "." && name !== "..") return `github.com/${owner}/${name}`;
   }
   return undefined;
 };
 
 const mergedAtHead = async (run: Runner, wt: string, head: string): Promise<boolean> => {
-  const branch = await run(["git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"]);
-  const origin = await run(["git", "-C", wt, "remote", "get-url", "origin"]);
-  const repo = origin.code === 0 ? githubRepo(origin.out) : undefined;
-  if (branch.code !== 0 || !branch.out.trim() || !repo) return false;
+  const branch = await gitLine(run, ["-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"]);
+  const origin = await gitLine(run, ["-C", wt, "remote", "get-url", "origin"]);
+  const repo = origin === undefined ? undefined : githubRepo(origin);
+  if (!branch || /\s/.test(branch) || !repo) return false;
   const prs = await run([
     "gh",
     "pr",
@@ -50,7 +57,7 @@ const mergedAtHead = async (run: Runner, wt: string, head: string): Promise<bool
     "--repo",
     repo,
     "--head",
-    branch.out.trim(),
+    branch,
     "--state",
     "merged",
     "--json",
@@ -97,14 +104,14 @@ const archivedAtHead = async (
   head: string,
   checked: readonly string[],
 ): Promise<boolean> => {
-  const gitDir = await run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (gitDir.code !== 0 || !gitDir.out.trim()) return false;
+  const gitDir = await gitLine(run, ["-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!gitDir) return false;
   let dir: string;
   let entries: unknown;
   try {
     dir = realpathSync(join(archiveDir, laneKey));
     if (!dir.startsWith(realpathSync(archiveDir) + sep)) return false;
-    if ([...checked, wt, gitDir.out.trim()].some((p) => overlaps(dir, real(p)))) return false;
+    if ([...checked, wt, gitDir].some((p) => overlaps(dir, real(p)))) return false;
     const manifest = fileInside(dir, join(dir, "manifest.json"));
     if (!manifest) return false;
     entries = (JSON.parse(readFileSync(manifest, "utf8")) as { worktrees?: unknown }).worktrees;

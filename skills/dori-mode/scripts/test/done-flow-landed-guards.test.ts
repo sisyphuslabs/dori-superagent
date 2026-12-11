@@ -42,6 +42,33 @@ test("a lookalike host or extra path segments in origin block without asking gh"
   expect(fx.ghCalls).toEqual([]);
 });
 
+test("an origin with a leading or trailing space or tab names another remote path and gives no PR proof", async () => {
+  mergedAtHead(fx);
+  for (const url of [
+    " git@github.com:acme/app.git",
+    "git@github.com:acme/app.git ",
+    "\thttps://github.com/acme/app",
+    "https://github.com/acme/app\t",
+  ]) {
+    await git(fx.repo, "remote", "set-url", "origin", url);
+    expect({ url, reasons: await check() }).toEqual({ url, reasons: blocked() });
+  }
+  expect(fx.ghCalls).toEqual([]);
+});
+
+test("a shared git dir whose path ends in a space still keeps the lane archive out of it", async () => {
+  const store = join(fx.root, "store.git ");
+  await git(fx.repo, "init", "-q", "--separate-git-dir", store);
+  await git(fx.repo, "worktree", "repair");
+  const laneDir = join(store, "demo-lane");
+  mkdirSync(laneDir);
+  await git(fx.wt, "bundle", "create", join(laneDir, "b.bundle"), "demo-lane");
+  writeFileSync(join(laneDir, "manifest.json"), JSON.stringify({ worktrees: [{ path: fx.wt, bundle: "b.bundle" }] }));
+  const d = deps(fx);
+  const inGitDir = { ...d, config: { ...d.config, archiveDir: store } };
+  expect(await unpushedWork(inGitDir, { ...lane(fx), worktrees: [fx.wt] })).toEqual(blocked());
+});
+
 test("a gh failure or a detached HEAD gives no merged-PR proof", async () => {
   mergedAtHead(fx);
   fx.ghFails = true;
