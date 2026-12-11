@@ -5,12 +5,13 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin"
 out=$(dori-skill cost --month prev --write) || { echo "cost failed: $out"; exit 1; }
 file=${out#COST_REPORT }
 month=$(basename "$file" .md); month=${month#cost-}
-# The recipient is personal data, so it is never written here: DORI_TELEGRAM_CHAT_ID wins, else the id the host already
-# keeps in its own config (dorichat.ownerId). The report is dropped loudly rather than sent nowhere if neither exists.
+# The recipient is personal data, so it is never written here: DORI_TELEGRAM_CHAT_ID wins, else dorichat.ownerId in the
+# same config the skill reads (config.ts configPath: DORI_CONFIG wins, else ~/.dori/config.json). The report is dropped
+# loudly rather than sent nowhere if neither exists.
 owner=${DORI_TELEGRAM_CHAT_ID:-}
 if [ -z "$owner" ]; then
   owner=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dorichat"]["ownerId"])' \
-    "${DORI_CONFIG:-${DORI_HOME:-$HOME/.dori-superagent}/config.json}" 2>/dev/null) || owner=""
+    "${DORI_CONFIG:-$HOME/.dori/config.json}" 2>/dev/null) || owner=""
 fi
 [ -n "$owner" ] || { echo "cost-monthly: no telegram recipient (set DORI_TELEGRAM_CHAT_ID or dorichat.ownerId in config.json)"; exit 1; }
 agent-telegrambot --bot superdofi_bot message upload "$owner" "$file" --caption "월간 모델 비용 보고서 $month (모델별 호출·실패·성공률·추천)"
