@@ -21,6 +21,7 @@ import {
   nameOf,
   type Win,
 } from "./mac.ts";
+import { notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
 import type { Engine } from "./mac-engine.ts";
 import { ownerUsing, type RunOpts, runTask } from "./mac-run.ts";
 
@@ -156,17 +157,21 @@ export const doAct = async (
     if (ownerUsing(c.shown, c))
       return { ok: false, result: "", end: { text: `지브가 ${act.app}을(를) 쓰는 중이라 멈췄어요`, held: false } };
     if (c.stopped()) return { ok: false, result: "", end: { text: '도리방 "멈춰"로 멈췄어요', held: false } };
-    const r = await e.call("ax.perform", { ref: step, action: "AXPress" });
-    return r.error
+    if (!c.shown) return { ok: false, result: `"${step}"가 있는 화면을 아직 안 봤어요` };
+    const r = await pressRef(e, step, c.shown.id, () => c.sleep(SETTLE_MS), (fresh) => findRef(fresh, step) ?? step);
+    if (!r.reply.error) return { ok: true, result: r.action === "AXPress" ? "눌렀음" : `눌렀음 (${r.action})` };
+    const reason = (r.reply.error.data as { reason?: string } | undefined)?.reason;
+    if (reason === "occluded")
+      return {
+        ok: false,
+        result: `"${step}" 못 눌렀어요: 다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요`,
+      };
+    return notDone(r.reply)
       ? {
           ok: false,
-          result: `"${step}" 못 눌렀어요: ${
-            (r.error.data as { reason?: string } | undefined)?.reason === "occluded"
-              ? "다른 것에 가려졌다며 엔진이 안 눌렀어요. 같은 걸 다시 누르지 말고 앱의 검색·단축키로 가세요"
-              : r.error.message
-          }`,
+          result: `"${step}" 못 눌렀어요: 창을 다시 읽어 다시 찾아도 AX 누르기(${r.action})가 안 먹어요: ${r.reply.error.message}. 같은 걸 다시 누르지 말고 그 행의 이름(사이드바면 '장비 이름' 같은 칸 이름)으로 눌러 보세요`,
         }
-      : { ok: true, result: "눌렀음" };
+      : { ok: false, result: `"${step}" 못 눌렀어요: ${r.reply.error.message}` };
   }
   const window = c.shown && c.shown.app === findWindow(c.wins, act.app)?.app ? c.shown.title : undefined;
   const r = await runTask(e, { app: act.app, steps: [step], ...(window ? { window } : {}) }, { ...c, photos: false });

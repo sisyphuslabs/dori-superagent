@@ -8,7 +8,11 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-export type RpcError = { readonly code: number; readonly message: string; readonly data?: { code?: string } };
+export type RpcError = {
+  readonly code: number;
+  readonly message: string;
+  readonly data?: { code?: string; disposition?: { delivery?: string; retry?: string }; reason?: string };
+};
 export type Reply = { readonly result?: unknown; readonly error?: RpcError };
 export type Engine = {
   readonly call: (method: string, params?: Record<string, unknown>) => Promise<Reply>;

@@ -1,4 +1,5 @@
 import type { Engine, Reply } from "./mac-engine.ts";
+import { notDone, pressRef, SETTLE_MS } from "./mac-ax.ts";
 import { findRef, findWindow, type MacTask, parseStep, shownValues, showsValue, type Win } from "./mac.ts";
 import {
   closesWindow,
@@ -12,9 +13,9 @@ import {
 
 /**
  * One Mac task on the engine: find the app's window, wait while the owner is using that app (its window is the
- * front one), photo before, press each step by its accessibility name (AXPress; the engine's background click
- * reports "ok" without the press landing), check the expected value, photo after. The stop switch is read before
- * every step.
+ * front one), photo before, press each step by its accessibility name (AXPress first, then AXOpen, AXConfirm and
+ * AXPick, the control found again by name in a fresh reading - mac-ax.ts), check the expected value, photo after.
+ * The stop switch is read before every step.
  */
 export type RunOpts = {
   readonly stopped: () => boolean;
@@ -31,6 +32,8 @@ export type RunOpts = {
    */
   readonly foregroundGrant?: () => Promise<boolean>;
 };
+
+const settle = (o: Pick<RunOpts, "sleep">): (() => Promise<void>) => () => o.sleep(SETTLE_MS);
 
 /** An app can put itself in front (TextEdit's open panel does): the owner is using it only with recent input. */
 export const OWNER_IDLE_MS = 60_000;
@@ -105,16 +108,20 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
     // A menu or shortcut may have opened a new window of the app: each step works in the app's current window.
     w = (await windowNow()) ?? w;
     const st = parseStep(step);
-    const ref =
-      st.kind === "press" ? (findRef(await snapshotOf(e, w.id), step) ?? (await frameRef(e, w.id, step))) : undefined;
+    const stale = st.kind === "press" ? await snapshotOf(e, w.id) : "";
+    const ref = st.kind === "press" ? (findRef(stale, step) ?? (await frameRef(e, w.id, step))) : undefined;
     if (st.kind === "press" && !ref) return done(false, `"${step}" 버튼을 못 찾았어요`, [], w.id);
+    // A press by name is found again by name in each fresh reading (newControl); a frame button keeps its ref, which
+    // is where the window's own close button sits in every reading.
+    const again = (fresh: string): string | undefined =>
+      st.kind === "press" && !/^e\d+$/.test(step) ? (findRef(fresh, step) ?? ref) : ref;
     for (;;) {
       const r =
         st.kind === "menu"
           ? await e.call("menus.select", { windowId: w.id, path: st.path })
           : st.kind === "key"
             ? await e.call("keyChord", { target: w.id, keys: st.keys })
-            : await e.call("ax.perform", { ref, action: "AXPress" });
+            : (await pressRef(e, ref ?? "", w.id, settle(o), again)).reply;
       if (!r.error) break;
       // Safari > 설정… and 보기 > 개발자용 > … go through the Mac's own menu bar, and cmd+, opens Preferences: with
       // another window of the app behind the owner's front app the engine sends neither (BackgroundUnavailable),
@@ -140,10 +147,13 @@ export const runTask = async (e: Engine, t: MacTask, o: RunOpts): Promise<RunRes
       if (severalWindows(r)) {
         // The window's own close button lands where a chord or a menu cannot (see mac-frame.ts).
         const close = closesWindow(st) ? await frameRef(e, w.id, "창 닫기") : undefined;
-        if (close && !(await e.call("ax.perform", { ref: close, action: "AXPress" })).error) break;
+        if (close && !(await pressRef(e, close, w.id, settle(o))).reply.error) break;
         return done(false, `"${step}" 못 했어요: ${SEVERAL_WINDOWS_NOTE}`, [], w.id);
       }
       if (needsFront(r)) return done(false, `"${step}" 못 했어요: ${FRONT_NEEDED_NOTE}`, [], w.id);
+      // A press that will not take by any action on any reading is not a wait for the owner: a second try does the same.
+      if (st.kind === "press" && notDone(r))
+        return done(false, `"${step}" 못 했어요: AX 누르기가 안 먹어요(창을 다시 읽어 다시 찾아도 AXPress·AXOpen·AXConfirm·AXPick 전부 실패): ${refused(r)}`, [], w.id);
       if (!heldForOwner(r) || waited >= o.maxWaits) return done(false, `"${step}" 못 했어요: ${refused(r)}`, [], w.id);
       waited++;
       await o.sleep(o.waitMs);
