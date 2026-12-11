@@ -70,10 +70,14 @@ export async function runLoop(d: Deps, a: Args, x: string | undefined): Promise<
   }
   if (x !== undefined) throw new Refusal(`unknown loop command ${x}\n\n${USAGE}`);
   const interval = Number(one(a, "interval") ?? String(HOUR / 1000)) * 1000;
+  // An empty variable is unset, as DORI_MAX_LOAD below; an empty flag is no number. Number("") is 0, which would quietly
+  // hold every start.
+  const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
+  const whole = (value: string): number => (value.trim() ? Number(value) : Number.NaN);
   const opts = {
     interval,
-    maxLanes: Number(one(a, "max-lanes") ?? process.env["DORI_MAX_LANES"] ?? "3"),
-    maxStarts: Number(one(a, "max-starts") ?? process.env["DORI_MAX_STARTS"] ?? "2"),
+    maxLanes: whole(one(a, "max-lanes") ?? env("DORI_MAX_LANES") ?? "3"),
+    maxStarts: whole(one(a, "max-starts") ?? env("DORI_MAX_STARTS") ?? "2"),
     force: one(a, "force") === "true",
     ...((one(a, "max-load") ?? process.env["DORI_MAX_LOAD"])
       ? { maxLoad: Number(one(a, "max-load") ?? process.env["DORI_MAX_LOAD"]) }
