@@ -16,9 +16,15 @@ const ANALYZE_DOM = readFileSync(join(dirname(import.meta.dir), "sns", "analyze-
 
 export const SETTLE_MS = 6_000;
 
+/** Opens a public profile; a navigation failure closes its page and rejects with the cause. */
 export const openPage = async (browser: Browser, url: string): Promise<Page> => {
   const page = await browser.newPage({ locale: "ko-KR", viewport: { width: 1280, height: 2000 } });
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  } catch (err) {
+    await page.close().catch(() => undefined);
+    throw err;
+  }
   await page.waitForTimeout(SETTLE_MS);
   return page;
 };

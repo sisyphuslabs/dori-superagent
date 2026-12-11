@@ -28,16 +28,26 @@ const notify = async (cfg: SnsConfig, text: string) => {
   if (cfg.notifyArgv?.length) await run(fill(cfg.notifyArgv, { text }), { timeoutMs: 60_000 });
 };
 
+/** Opens a profile, or returns the first line of why it did not open so the incident line says what failed. */
+const openProfile = (browser: Browser, url: string) =>
+  openPage(browser, url).then(
+    (page) => ({ page, cause: "" }),
+    (err: unknown) => ({
+      page: null,
+      cause: (err instanceof Error ? err.message : String(err)).split("\n", 1)[0]!.slice(0, 200),
+    }),
+  );
+
 /** Scrapes one profile; every unhealthy field is appended to the error log the healer reads. */
 const scrape = async (browser: Browser, dir: string, platform: string, handle: string): Promise<boolean> => {
   const rule = loadRules()[platform] ?? die(`no rules for ${platform}`);
-  const page = await openPage(browser, profileUrl(rule, handle)).catch(() => null);
+  const { page, cause } = await openProfile(browser, profileUrl(rule, handle));
   const result: Record<string, readonly string[]> = {};
   let healthy = true;
   for (const [field, f] of Object.entries(rule.fields)) {
     const check = page
       ? checkField(f, await readField(page, f.selector, f.attr))
-      : { ok: false, values: [], matched: 0, reason: "page did not open" };
+      : { ok: false, values: [], matched: 0, reason: `page did not open: ${cause}` };
     result[field] = check.values;
     console.log(
       `${check.ok ? "SNS_OK" : "SNS_BROKEN"} ${platform}:${handle} ${field} ${check.ok ? check.values.length : check.reason}`,
@@ -83,16 +93,17 @@ const heal = async (browser: Browser, dir: string, cfg: SnsConfig) => {
       console.log(`SNS_HEAL_SKIPPED ${key} tried twice today`);
       continue;
     }
-    state = noteAttempt(state, key, day);
-    writeFileSync(statePath, JSON.stringify(state, null, 2));
     const rules = loadRules();
     const rule = rules[e.platform]?.fields[e.field];
     if (!rule) continue;
-    const page = await openPage(browser, profileUrl(rules[e.platform]!, e.handle)).catch(() => null);
+    const { page, cause } = await openProfile(browser, profileUrl(rules[e.platform]!, e.handle));
     if (!page) {
-      console.log(`SNS_HEAL_FAILED ${key} page did not open`);
+      // A page that never opened says nothing about the selector, so it does not use up today's attempt.
+      console.log(`SNS_HEAL_FAILED ${key} page did not open: ${cause}`);
       continue;
     }
+    state = noteAttempt(state, key, day);
+    writeFileSync(statePath, JSON.stringify(state, null, 2));
     // The model is asked directly on its OmO provider: `omo -p` starts a whole agent and takes minutes, and the
     // briefing's call on it timed out (exit 124).
     const ask = async (prompt: string) => {
