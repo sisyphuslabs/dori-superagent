@@ -13,33 +13,29 @@ export const savedElsewhere = async (
   archiveDir: string,
   laneKey: string,
   wt: string,
+  checked: readonly string[],
 ): Promise<boolean> => {
   const head = (await run(["git", "-C", wt, "rev-parse", "HEAD"])).out.trim();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return false;
-  return (await mergedAtHead(run, wt, head)) || (await archivedAtHead(run, join(archiveDir, laneKey), wt, head));
+  return (await mergedAtHead(run, wt, head)) || (await archivedAtHead(run, archiveDir, laneKey, wt, head, checked));
 };
 
-const NAME = /^[A-Za-z0-9_.-]+$/;
+/**
+ * The raw origin must be exactly one of these forms: git reads `https:github.com/...` as scp syntax for host `https`, and
+ * a URL parser would also fold `..` segments away, so nothing is normalized before matching.
+ */
+const GITHUB_ORIGINS = [
+  /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
+  /^ssh:\/\/git@github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/,
+  /^git@github\.com:([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/,
+];
 
-/** `github.com/<owner>/<repo>` from a github.com origin (https, ssh:// or scp form); any other host or path is refused. */
 const githubRepo = (url: string): string | undefined => {
-  const raw = url.trim();
-  let path: string | undefined = /^git@github\.com:([^/]+\/[^/]+)$/.exec(raw)?.[1];
-  if (path === undefined) {
-    let u: URL;
-    try {
-      u = new URL(raw);
-    } catch {
-      return undefined;
-    }
-    const user = u.protocol === "ssh:" ? "git" : "";
-    if (!["https:", "ssh:"].includes(u.protocol) || u.host !== "github.com" || u.username !== user) return undefined;
-    if (u.password || u.search || u.hash) return undefined;
-    path = /^\/([^/]+\/[^/]+?)\/?$/.exec(u.pathname)?.[1];
+  for (const form of GITHUB_ORIGINS) {
+    const [, owner, name] = form.exec(url.trim()) ?? [];
+    if (owner && name && name !== "." && name !== "..") return `github.com/${owner}/${name}`;
   }
-  const parts = path?.replace(/\.git$/, "").split("/");
-  if (parts?.length !== 2 || !parts.every((p) => NAME.test(p) && p !== "." && p !== "..")) return undefined;
-  return `github.com/${parts.join("/")}`;
+  return undefined;
 };
 
 const mergedAtHead = async (run: Runner, wt: string, head: string): Promise<boolean> => {
@@ -79,15 +75,36 @@ const fileInside = (dir: string, path: string): string | undefined => {
   }
 };
 
+const real = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+const overlaps = (a: string, b: string): boolean => a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
+
 /**
  * `<archiveDir>/<lane>/manifest.json` is `{ worktrees: [{ path, bundle }] }`, the bundle a file inside that lane folder. The
- * bundle must restore HEAD on its own, so a thin or truncated one does not count.
+ * folder must resolve under the archive root and apart from every worktree being checked and the repo's git dir, since
+ * closing the lane removes those. The bundle must restore HEAD on its own, so a thin or truncated one does not count.
  */
-const archivedAtHead = async (run: Runner, laneDir: string, wt: string, head: string): Promise<boolean> => {
+const archivedAtHead = async (
+  run: Runner,
+  archiveDir: string,
+  laneKey: string,
+  wt: string,
+  head: string,
+  checked: readonly string[],
+): Promise<boolean> => {
+  const gitDir = await run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (gitDir.code !== 0 || !gitDir.out.trim()) return false;
   let dir: string;
   let entries: unknown;
   try {
-    dir = realpathSync(laneDir);
+    dir = realpathSync(join(archiveDir, laneKey));
+    if (!dir.startsWith(realpathSync(archiveDir) + sep)) return false;
+    if ([...checked, wt, gitDir.out.trim()].some((p) => overlaps(dir, real(p)))) return false;
     const manifest = fileInside(dir, join(dir, "manifest.json"));
     if (!manifest) return false;
     entries = (JSON.parse(readFileSync(manifest, "utf8")) as { worktrees?: unknown }).worktrees;

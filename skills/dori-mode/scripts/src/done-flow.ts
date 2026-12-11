@@ -110,7 +110,7 @@ export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]
     if (dirty.code !== 0 || ahead.code !== 0) reasons.push(`unpushed work in ${wt} (git state unreadable)`);
     else if (
       dirty.out.trim() ||
-      (Number(ahead.out.trim()) > 0 && !(await savedElsewhere(deps.run, deps.config.archiveDir, lane.key, wt)))
+      (Number(ahead.out.trim()) > 0 && !(await savedElsewhere(deps.run, deps.config.archiveDir, lane.key, wt, roots)))
     )
       reasons.push(`unpushed work in ${wt}`);
   }

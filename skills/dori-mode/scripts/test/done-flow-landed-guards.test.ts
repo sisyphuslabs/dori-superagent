@@ -33,6 +33,8 @@ test("a lookalike host or extra path segments in origin block without asking gh"
     "https://github.com/acme/app/extra.git",
     "https://github.com:8443/acme/app.git",
     "/srv/git/github.com/acme/app.git",
+    "https:github.com/acme/app.git",
+    "https://github.com/acme/extra/../app.git",
   ]) {
     await git(fx.repo, "remote", "set-url", "origin", url);
     expect({ url, reasons: await check() }).toEqual({ url, reasons: blocked() });
@@ -58,6 +60,29 @@ test("a bundle outside the lane's archive folder blocks: absolute path, parent t
     archive(fx, bundle);
     expect({ bundle, reasons: await check() }).toEqual({ bundle, reasons: blocked() });
   }
+});
+
+test("a lane archive folder in or around a worktree being closed, or in the repo's .git, blocks", async () => {
+  const saved = async (dir: string): Promise<void> => {
+    mkdirSync(dir, { recursive: true });
+    await git(fx.wt, "bundle", "create", join(dir, "b.bundle"), "demo-lane");
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ worktrees: [{ path: fx.wt, bundle: "b.bundle" }] }));
+  };
+  const closing = { ...lane(fx), worktrees: [fx.wt] };
+  mkdirSync(fx.archiveDir, { recursive: true });
+  for (const target of [join(fx.wt, "saved"), join(fx.repo, ".git", "saved")]) {
+    await saved(target);
+    rmSync(fx.laneDir, { force: true });
+    symlinkSync(target, fx.laneDir);
+    expect({ target, reasons: await unpushedWork(deps(fx), closing) }).toEqual({ target, reasons: blocked() });
+  }
+  const d = deps(fx);
+  await saved(join(fx.wt, "archive", "demo-lane"));
+  const inWorktree = { ...d, config: { ...d.config, archiveDir: join(fx.wt, "archive") } };
+  expect(await unpushedWork(inWorktree, closing)).toEqual(blocked());
+  const aroundWorktree = { ...d, config: { ...d.config, archiveDir: fx.root } };
+  await saved(join(fx.root, "wt"));
+  expect(await unpushedWork(aroundWorktree, { ...closing, key: "wt" })).toEqual(blocked());
 });
 
 test("a thin bundle that needs objects from the source repo blocks", async () => {
