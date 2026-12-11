@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 
 import type { Runner } from "./run.ts";
 
@@ -18,8 +19,28 @@ export const savedElsewhere = async (
   return (await mergedAtHead(run, wt, head)) || (await archivedAtHead(run, join(archiveDir, laneKey), wt, head));
 };
 
-const githubRepo = (url: string): string | undefined =>
-  /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1];
+const NAME = /^[A-Za-z0-9_.-]+$/;
+
+/** `github.com/<owner>/<repo>` from a github.com origin (https, ssh:// or scp form); any other host or path is refused. */
+const githubRepo = (url: string): string | undefined => {
+  const raw = url.trim();
+  let path: string | undefined = /^git@github\.com:([^/]+\/[^/]+)$/.exec(raw)?.[1];
+  if (path === undefined) {
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      return undefined;
+    }
+    const user = u.protocol === "ssh:" ? "git" : "";
+    if (!["https:", "ssh:"].includes(u.protocol) || u.host !== "github.com" || u.username !== user) return undefined;
+    if (u.password || u.search || u.hash) return undefined;
+    path = /^\/([^/]+\/[^/]+?)\/?$/.exec(u.pathname)?.[1];
+  }
+  const parts = path?.replace(/\.git$/, "").split("/");
+  if (parts?.length !== 2 || !parts.every((p) => NAME.test(p) && p !== "." && p !== "..")) return undefined;
+  return `github.com/${parts.join("/")}`;
+};
 
 const mergedAtHead = async (run: Runner, wt: string, head: string): Promise<boolean> => {
   const branch = await run(["git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -48,11 +69,28 @@ const mergedAtHead = async (run: Runner, wt: string, head: string): Promise<bool
   }
 };
 
-/** `<archiveDir>/<lane>/manifest.json` is `{ worktrees: [{ path, bundle }] }`, a bundle path relative to the manifest. */
-const archivedAtHead = async (run: Runner, dir: string, wt: string, head: string): Promise<boolean> => {
+/** The canonical path of a regular file under `dir` (symlinks resolved), or undefined when it escapes or is not one. */
+const fileInside = (dir: string, path: string): string | undefined => {
+  try {
+    const real = realpathSync(path);
+    return real.startsWith(dir + sep) && statSync(real).isFile() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * `<archiveDir>/<lane>/manifest.json` is `{ worktrees: [{ path, bundle }] }`, the bundle a file inside that lane folder. The
+ * bundle must restore HEAD on its own, so a thin or truncated one does not count.
+ */
+const archivedAtHead = async (run: Runner, laneDir: string, wt: string, head: string): Promise<boolean> => {
+  let dir: string;
   let entries: unknown;
   try {
-    entries = (JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { worktrees?: unknown }).worktrees;
+    dir = realpathSync(laneDir);
+    const manifest = fileInside(dir, join(dir, "manifest.json"));
+    if (!manifest) return false;
+    entries = (JSON.parse(readFileSync(manifest, "utf8")) as { worktrees?: unknown }).worktrees;
   } catch {
     return false;
   }
@@ -60,10 +98,25 @@ const archivedAtHead = async (run: Runner, dir: string, wt: string, head: string
   for (const entry of entries as ({ path?: unknown; bundle?: unknown } | null)[]) {
     if (typeof entry?.path !== "string" || typeof entry.bundle !== "string" || resolve(entry.path) !== resolve(wt))
       continue;
-    const bundle = resolve(dir, entry.bundle);
-    if ((await run(["git", "-C", wt, "bundle", "verify", "--quiet", bundle])).code !== 0) continue;
-    const heads = await run(["git", "-C", wt, "bundle", "list-heads", bundle]);
-    if (heads.code === 0 && heads.out.split("\n").some((line) => line.split(" ")[0] === head)) return true;
+    const bundle = fileInside(dir, resolve(dir, entry.bundle));
+    if (bundle && (await restoresHead(run, bundle, head))) return true;
   }
   return false;
+};
+
+/** Fetches the bundle into an empty bare repo, with no access to the source object store, and requires HEAD there. */
+const restoresHead = async (run: Runner, bundle: string, head: string): Promise<boolean> => {
+  const tmp = mkdtempSync(join(tmpdir(), "dori-bundle-"));
+  try {
+    for (const argv of [
+      ["git", "init", "-q", "--bare", tmp],
+      ["git", "-C", tmp, "bundle", "verify", "--quiet", bundle],
+      ["git", "-C", tmp, "fetch", "-q", bundle, "+refs/*:refs/archived/*"],
+      ["git", "-C", tmp, "cat-file", "-e", `${head}^{commit}`],
+    ])
+      if ((await run(argv)).code !== 0) return false;
+    return true;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 };
