@@ -7,6 +7,7 @@ import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from ".
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
 import { laneProcesses, stopLeftovers } from "./lane-processes.ts";
+import { savedElsewhere } from "./saved-work.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
 
@@ -107,7 +108,11 @@ export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]
     const dirty = await deps.run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]);
     const ahead = await deps.run(["git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"]);
     if (dirty.code !== 0 || ahead.code !== 0) reasons.push(`unpushed work in ${wt} (git state unreadable)`);
-    else if (dirty.out.trim() || Number(ahead.out.trim()) > 0) reasons.push(`unpushed work in ${wt}`);
+    else if (
+      dirty.out.trim() ||
+      (Number(ahead.out.trim()) > 0 && !(await savedElsewhere(deps.run, deps.config.archiveDir, lane.key, wt)))
+    )
+      reasons.push(`unpushed work in ${wt}`);
   }
   return reasons;
 };

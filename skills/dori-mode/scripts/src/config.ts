@@ -29,6 +29,8 @@ export type DoriConfig = {
   /** Where the lead session lives; absent = the same runtime as `runtime`. Read by lanes to name how they reach the lead. */
   readonly leadRuntime?: RuntimeKind;
   readonly stateDir: string;
+  /** Lane archives: `<archiveDir>/<lane key>/manifest.json` lists worktrees saved as git bundles (see saved-work.ts). */
+  readonly archiveDir: string;
   readonly laneWorkspace: string;
   readonly workspaces: readonly string[];
   readonly ignorePanes: readonly string[];
@@ -59,6 +61,7 @@ export type DoriConfig = {
 
 export const defaultConfig = (home = homedir()): DoriConfig => ({
   stateDir: join(home, ".dori", "state"),
+  archiveDir: join(home, ".dori", "archive"),
   laneWorkspace: "",
   workspaces: [],
   ignorePanes: [],
@@ -232,6 +235,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   return {
     ...merged,
     stateDir: expandHome(process.env["DORI_STATE_DIR"] ?? merged.stateDir, home),
+    archiveDir: expandHome(merged.archiveDir, home),
     defaultCwd: expandHome(merged.defaultCwd, home),
     sessionsDir: expandHome(merged.sessionsDir, home),
     leadPane: process.env["DORI_LEAD_PANE"] ?? merged.leadPane,
