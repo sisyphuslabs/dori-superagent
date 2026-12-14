@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import type { DoriConfig } from "../src/config.ts";
+import { LaunchError } from "../src/launch.ts";
 import { adoptLane } from "../src/launch-adopt.ts";
 import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
 
@@ -36,3 +37,23 @@ test("an explicit runtime prefix wins over the configured runtime", async () => 
   });
   expect(await adoptedRef("herdr", "hc:t7")).toEqual({ sessionRef: { runtime: "hc", id: "t7" }, pane: "t7" });
 });
+
+test.each([
+  ["hc", "herdr:foo", "herdr:w1:p3"],
+  ["herdr", "hc:foo", "hc:t4q"],
+  ["hc", "omo-host:rpc-1", "omo-host:<uuid>"],
+] as const)(
+  "a malformed prefixed pane id (%s / %s) is refused and records nothing (#226)",
+  async (runtime, pane, shape) => {
+    const deps = depsFor(world, fakeClock(T0), state.dir, { runtime });
+    const key = "bad-prefixed";
+    const err = await adoptLane(deps, { key, title: "t", brief: "/b.md", done: "closed acme/app#3", pane }).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(LaunchError);
+    const message = (err as Error).message;
+    expect(message).toContain(shape);
+    expect(message.split("\n")).toHaveLength(1);
+    expect(await deps.registry.list()).toEqual([]);
+  },
+);
