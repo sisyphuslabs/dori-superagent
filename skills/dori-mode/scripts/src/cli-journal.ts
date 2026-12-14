@@ -96,6 +96,10 @@ const worklog: Command = async ({ key, positionals, values, need, config }) => {
   const worklog = new Worklog(config.stateDir);
   const id = () => positionals[1] ?? die(`worklog ${key} needs an item id`);
   const text = () => positionals.slice(2).join(" ").trim() || die(`worklog ${key} needs text`);
+  const noExtra = (from: number, usage: string) => {
+    const stray = positionals.slice(from);
+    if (stray.length) die(`worklog ${key}: unexpected argument ${stray[0] || '""'}; usage: ${usage}`);
+  };
   const now = realClock.now();
   switch (key) {
     case "add":
@@ -111,10 +115,14 @@ const worklog: Command = async ({ key, positionals, values, need, config }) => {
     case "note":
       console.log(JSON.stringify(worklog.note(id(), text(), now)));
       break;
-    case "close":
-      console.log(JSON.stringify(worklog.close(id(), need("result"), now)));
+    case "close": {
+      const itemId = id();
+      noExtra(2, "dori worklog close <id> --result TEXT");
+      console.log(JSON.stringify(worklog.close(itemId, need("result"), now)));
       break;
+    }
     case "list": {
+      noExtra(1, "dori worklog list [--open]");
       const read = worklog.read();
       for (const problem of [...read.problems, ...read.warnings]) console.error(`WORKLOG_WARNING ${problem}`);
       console.log(
