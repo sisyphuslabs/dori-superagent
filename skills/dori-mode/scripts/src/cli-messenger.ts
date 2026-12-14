@@ -4,7 +4,8 @@ import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { slackIdentity } from "./messenger/slack-identity.ts";
-import { pollSlackInbound } from "./messenger/slack-inbound.ts";
+import { pollSlackInbound, type Inbound } from "./messenger/slack-inbound.ts";
+import { fileMainlineStore, pollSlackMainline, stamping, watchStartedAt } from "./messenger/slack-mainline.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { envInt, fileTgInboundStore, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -18,6 +19,10 @@ import { realClock, run } from "./run.ts";
 export const messengerErrors = [MessengerError, UnsafeMessageError, TranscriptionError] as const;
 
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
+
+/** One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. */
+const inboundLine = (i: Inbound): string =>
+  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
 
 const send: Command = async ({ key, need, opt, values, config }) => {
   const platform = key ?? die("send needs slack, telegram or discord");
@@ -143,6 +148,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   const minutes = loopMinutes();
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
+  const startedAt = Date.now();
   const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
   const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
@@ -152,12 +158,21 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
     told.add(message);
   };
   const self = await slackIdentity(slack, warn);
+  // A bot token has no threads view and no unread counts (#180): what someone types into a DM reaches the Dori only
+  // by reading the main line of each conversation the bot is in.
+  const mainline =
+    self.selfBotId === undefined
+      ? undefined
+      : stamping(fileMainlineStore(`${config.stateDir}/slack-history.json`, warn));
+  // The watch counts as running since the last poll the one before it saved, so a DM opened while nothing watched
+  // is still new to it.
+  const sinceMs = mainline === undefined ? startedAt : watchStartedAt(await mainline.load(), () => startedAt);
   console.log("INBOUND_READY slack");
   await every(minutes, async () => {
-    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn }))
-      console.log(
-        `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`,
-      );
+    // Printed as each line arrives, before its ts is saved: a crash replays at worst what was not printed.
+    if (mainline !== undefined)
+      await pollSlackMainline(slack, mainline, { ...self, warn, sinceMs }, (i) => console.log(inboundLine(i)));
+    for (const i of await pollSlackInbound(slack, ledger, { ...self, warn })) console.log(inboundLine(i));
   });
 };
 

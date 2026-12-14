@@ -4,7 +4,7 @@ import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts"
 import { type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
-  readonly source: "threads-view" | "own-thread" | "unread";
+  readonly source: "threads-view" | "own-thread" | "unread" | "main-line";
   readonly channel: string;
   readonly ts: string;
   readonly threadTs?: string | undefined;
