@@ -29,6 +29,16 @@ const runsCommand = (shell: string, arg: string): boolean =>
 // PowerShell's -NoExit (any prefix it accepts: -noe, -noex, -noexi, -noexit, one or two dashes) keeps an interactive
 // prompt after the command runs, so that shell is held.
 const keepsPrompt = (shell: string, arg: string): boolean => isPowerShell(shell) && /^--?noe(x(i(t)?)?)?$/i.test(arg);
+// A POSIX-style shell reads its own options only up to its first operand: after a script path every word is the
+// script's (`bash deploy.sh -c prod.yml`), so a -c there is not a command flag. The values of -o, -O, --rcfile and
+// --init-file are not operands.
+const ownArgs = (shell: string, args: string[]): string[] => {
+  if (isPowerShell(shell)) return args;
+  let i = 0;
+  for (; i < args.length && /^[-+]./.test(args[i] ?? "") && args[i] !== "--"; i++)
+    if (/^([-+][oO]|--rcfile|--init-file)$/.test(args[i] ?? "")) i++;
+  return args.slice(0, i);
+};
 
 /**
  * True when the foreground processes show an interactive shell, or cannot be read (`undefined` or empty is doubt).
@@ -44,6 +54,7 @@ export function interactiveShellInFront(processes: readonly ForegroundProcess[] 
     const applet = args[0];
     if (name === "busybox" && applet !== undefined) [name, args] = [baseName(applet), args.slice(1)];
     if (!SHELLS.has(name)) continue;
+    args = ownArgs(name, args);
     if (!args.some((a) => runsCommand(name, a)) || args.some((a) => keepsPrompt(name, a))) return true;
   }
   return false;
