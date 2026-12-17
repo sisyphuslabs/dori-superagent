@@ -24,10 +24,15 @@ function refOfFile(name: string): SessionRef {
     : { runtime: "herdr", id: stem.replaceAll("_", ":") };
 }
 
-/** Every session that has an inbox file, empty or not. */
+/**
+ * Every session that has an inbox file, empty or not, in file-name order. `readdirSync` returns entries in whatever
+ * order the filesystem keeps them (on ext4, the order of a hash of each name), and the duty loop walks this list, so
+ * without the sort the same inboxes are flushed in a different order on each host (#129).
+ */
 export const inboxRefs = (root: string): SessionRef[] =>
   readdirSync(join(root, "inbox"))
     .filter((f) => f.endsWith(SUFFIX))
+    .sort()
     .map(refOfFile);
 
 export function readQueue(path: string): QueuedMessage[] {

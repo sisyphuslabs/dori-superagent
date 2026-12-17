@@ -52,6 +52,27 @@ describe("duty loop", () => {
     expect(broken.received).toEqual([]);
   });
 
+  test("inbox panes are listed in name order, whatever order the filesystem returns them in (#129)", () => {
+    const { d } = setup();
+    const ids = Array.from({ length: 20 }, (_, i) => `w1:p${10 + i}`);
+    for (const id of ids.toReversed()) d.store.enqueue(href(id), { at: 0, from: "cli", text: `to ${id}` });
+    expect(d.store.inboxPanes().map((r) => r.id)).toEqual(ids);
+  });
+
+  test("the held-batch notice and the lead's flush land once whichever pane sorts first (#129)", async () => {
+    for (const brokenId of ["w1:p0", "w1:p9"]) {
+      const { w, d, lead } = setup();
+      w.addPane(brokenId, "idle");
+      w.promptFails.set(brokenId, "herdr exploded");
+      d.store.enqueue(href(brokenId), { at: w.clock, from: "cli", text: "to broken" });
+      d.store.enqueue(href("w1:p1"), { at: w.clock, from: "cli", text: "to lead" });
+      const panes = (await dutyTick(d)).map((e) => e.pane);
+      expect(panes).toEqual(brokenId < "w1:p1" ? [brokenId, "w1:p1"] : ["w1:p1", brokenId]);
+      expect(lead.received.filter((m) => m.includes("to lead"))).toHaveLength(1);
+      expect(lead.received.filter((m) => m.includes(`[DELIVERY-AMBIGUOUS ${brokenId}]`))).toHaveLength(1);
+    }
+  });
+
   test("a failing lane-phase delivery is recorded as lane-failed and does not stop the other lanes", async () => {
     const { w, d, brief } = setup();
     const lost = await startLane(d, "lost-lane", brief, { group: "w1" });
