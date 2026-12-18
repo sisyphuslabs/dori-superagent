@@ -153,3 +153,15 @@ test("closing directly refuses while a signal is not live and leaves the pane al
   expect(r.lines.at(-1)).toStartWith("REFUSED demo-lane");
   expect(closedVia()).toHaveLength(0);
 });
+
+test("a close whose thread post failed still closes but names the requester as not notified", async () => {
+  const broken = depsFor(world, fakeClock(T0), state.dir, {
+    hooks: { threadDone: ["broken-hook", "{thread}", "{text}"] },
+  });
+  const r = await closeLane(broken, lane, "Done: merged acme/app#1 abc123");
+  expect(r.closed).toBe(true);
+  expect(r.lines).toContain(
+    "THREAD_NOT_NOTIFIED demo-lane: the done post to chat:team/123 failed; tell the requester yourself",
+  );
+  expect(r.lines.at(-1)).toContain("thread hook failed");
+});

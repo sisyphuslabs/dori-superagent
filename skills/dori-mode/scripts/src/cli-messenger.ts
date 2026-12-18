@@ -60,8 +60,10 @@ const send: Command = async ({ key, need, opt, values, config }) => {
     const messageId = present("edit");
     const thread = present("thread");
     const dc = new Discord(fetchHttp, realClock, token("DORI_DISCORD_TOKEN"));
-    if (messageId !== undefined) await dc.edit(to, messageId, text);
-    else console.log(`SENT ${await dc.send(thread ?? to, text)}`);
+    // A lane's thread is recorded as the ref `discord:<channel id>`; the API only takes the bare id.
+    const channel = (ref: string): string => ref.replace(/^discord:/, "");
+    if (messageId !== undefined) await dc.edit(channel(to), messageId, text);
+    else console.log(`SENT ${await dc.send(channel(thread ?? to), text)}`);
   } else die(`unknown platform ${platform}`);
 };
 
