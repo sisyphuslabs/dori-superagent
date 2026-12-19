@@ -20,6 +20,8 @@ export type ForegroundProcess = { readonly name: string; readonly argv: readonly
 /** One snapshot: status, identity, foreground and discovery data together (submitTyped compares all of them; deliver re-reads them). `rootPid`: the session's root process (herdr process_info.shell_pid, hc terminal pid). */
 export type Probe = {
   readonly status: AgentStatus;
+  /** herdr reports OmO under the shared agent label "pi"; tokens.app distinguishes the TUI. */
+  readonly app?: string;
   readonly agent?: string;
   readonly pgid?: number;
   readonly rootPid?: number;

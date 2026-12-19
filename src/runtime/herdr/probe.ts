@@ -1,4 +1,4 @@
-import { interactiveShellInFront } from "../foreground.ts";
+import { interactiveShellInFront, namesAgent } from "../foreground.ts";
 import type { AgentStatus, ForegroundProcess, Probe } from "../types.ts";
 import { type HerdrCli, reasonOf, ToolError } from "./exec.ts";
 
@@ -29,7 +29,14 @@ export function omoScreenIdle(screen: string): boolean {
   return lines.slice(input + 2).filter((l) => !CHILD_ROW.test(l)).length <= FOOTER_MAX_LINES;
 }
 
-export type PaneAgent = { status: AgentStatus; agent?: string; title?: string; cwd?: string };
+export type PaneAgent = {
+  status: AgentStatus;
+  agent?: string;
+  app?: string;
+  terminal?: string;
+  title?: string;
+  cwd?: string;
+};
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
 
@@ -52,7 +59,15 @@ export async function paneAgent(cli: HerdrCli, paneId: string): Promise<PaneAgen
   if (!pane) return { status: "gone" };
   const title = text(pane["title"]);
   const cwd = text(pane["cwd"]);
-  const where = { ...(title !== undefined ? { title } : {}), ...(cwd !== undefined ? { cwd } : {}) };
+  const tokens = pane["tokens"];
+  const app = tokens && typeof tokens === "object" && "app" in tokens ? text(tokens.app) : undefined;
+  const terminal = text(pane["terminal_id"]);
+  const where = {
+    ...(title ? { title } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(app ? { app } : {}),
+    ...(terminal ? { terminal } : {}),
+  };
   const status = paneStatus(pane);
   return status === "shell" ? { status, ...where } : { status, agent: String(pane["agent"]), ...where };
 }
@@ -111,13 +126,16 @@ async function screenShowsIdle(cli: HerdrCli, paneId: string): Promise<boolean> 
  * `onFail` ends the stderr line of a failed process-info lookup (see foreground).
  */
 export async function probe(cli: HerdrCli, paneId: string, screenCheck = true, onFail = AS_DOUBT): Promise<Probe> {
-  const { status, agent, title, cwd } = await paneAgent(cli, paneId);
+  const { status, agent, app, terminal, title, cwd } = await paneAgent(cli, paneId);
   if (status === "gone") return { status, shellInFront: true };
   const seen: AgentStatus =
     screenCheck && status === "working" && (await screenShowsIdle(cli, paneId)) ? "idle" : status;
   const front = await foreground(cli, paneId, onFail);
+  // Metadata may lag the lifecycle report. A foreground OmO on a live terminal still owns its composer.
+  const omo = terminal && front.processes && namesAgent(front.processes, "omo");
   return {
     status: seen,
+    ...(omo ? { app: "omo" } : app ? { app } : {}),
     ...(agent !== undefined ? { agent } : {}),
     ...(front.pgid !== undefined ? { pgid: front.pgid } : {}),
     ...(front.rootPid !== undefined ? { rootPid: front.rootPid } : {}),

@@ -25,6 +25,8 @@ type Pane = {
   screen?: string | undefined;
   foreground?: string | { name: string; argv: string[] }[] | undefined;
   agent?: string;
+  app?: string;
+  terminal?: string;
   pgid?: number;
 };
 
@@ -137,7 +139,13 @@ export class World {
       this.gets.set(id!, n);
       this.getHook.get(id!)?.(n);
       return ok({
-        pane: { pane_id: id, agent: pane.status === "shell" ? null : (pane.agent ?? "pi"), agent_status: pane.status },
+        pane: {
+          pane_id: id,
+          agent: pane.status === "shell" ? null : (pane.agent ?? "pi"),
+          agent_status: pane.status,
+          tokens: { app: pane.app },
+          terminal_id: pane.terminal,
+        },
       });
     }
     if (group === "pane" && verb === "read") {

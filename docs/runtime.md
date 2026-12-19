@@ -78,6 +78,16 @@ A pane that rests in `blocked` or `error` is the one state nothing else moves: n
 
 Set `notes = false` in `~/.config/herdr-core/config.toml`. With notes on, hc types notes into a parent agent on its own, and Dori's inbox is meant to be the only thing that types into an agent. Dori already opens every terminal with `--no-parent --no-notify`.
 
+## OmO lead inbox (#235)
+
+The lead shares its input box with a person. For a recognized OmO lead, the inbox uses `omo thread send` in `follow_up` mode instead of typing into the terminal. The report still appears in the conversation, separate from the user's draft. This requires an OmO build with the thread CLI and TUI control endpoint.
+
+When the lead agent runs `dori start`, Dori binds the registered lead pane and its foreground process group to the agent's `PI_SESSION_ID` and `PI_SESSION_CWD` in `$DORI_HOME/lead-thread.json`. For an existing lead, a new session in the same terminal or a lead that only receives scheduled work, ask the **lead agent** to run `dori role lead` from its own shell tool in the same Dori home. Running it manually in a shell without those variables only registers the role. Never copy an ID from a different terminal.
+
+If the binding is missing or stale, delivery waits in `dori inbox list lead`. There is no keyboard fallback. A missing or mismatched delivery receipt is held for inspection, as is a legacy message awaiting Enter. Check the conversation before using `dori inbox ack` or `dori inbox resend`. A receipt confirms admission, not completion. Batches exceeding 32,768 UTF-8 bytes drain over multiple passes; shorten an individually oversized report and acknowledge the held original.
+
+This applies to the registered lead's inbox, not operator commands such as `--to-shell`, migration checkpoints or messages to ordinary worker terminals.
+
 ## Grouping
 
 On herdr, `dori up` creates a workspace named `dori`: the lead is its root pane, duty a tab, and the two loops are splits below duty. A lane opened from a pane in that workspace becomes a tab there.

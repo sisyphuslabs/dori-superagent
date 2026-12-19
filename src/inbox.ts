@@ -1,5 +1,6 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import { deliverThread, leadThread, THREAD_BYTES } from "./lead-thread.ts";
 import { Refusal } from "./refusal.ts";
 import { resolveTarget } from "./target.ts";
 import { refText } from "./refs.ts";
@@ -84,7 +85,8 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   const queued = all.filter((m) => m.attempt?.state !== "ambiguous");
   const rt = d.runtimes.for(ref);
   // The probe carries the #62 screen check on herdr: an omo with live monitors between turns reads idle.
-  const { status } = await rt.probe(ref);
+  const probe = await rt.probe(ref);
+  const { status } = probe;
   // Before the held check, so a gone session with only held messages says so instead of delivery-ambiguous forever (#108).
   if (status === "gone") throw new Refusal(`pane ${refText(ref)} is gone; ${all.length} message(s) kept in its inbox`);
   if (queued.length === 0) return "held";
@@ -95,8 +97,13 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
     return "no-agent";
   }
   if (!READY_TO_READ.includes(status)) return "queued";
+  const thread = leadThread(d, ref, probe);
   const first = typed[0];
   if (first !== undefined) {
+    if (thread !== undefined) {
+      await holdTyped(d, ref, typed, "the lead input belongs to the user; cannot safely retry Enter");
+      return typed.length === queued.length ? "held" : "queued";
+    }
     // An earlier pass typed these and only the Enter failed: press Enter, never type them again (#89), and only into
     // the agent they were typed into (#108).
     const into = {
@@ -118,16 +125,16 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
     return typed.length === queued.length ? "delivered" : "queued";
   }
-  const body =
-    queued.length === 1
-      ? (queued[0]?.text ?? "")
-      : `${queued.length} messages arrived while you were busy:\n\n` +
-        queued.map((m, i) => `(${i + 1}) from ${m.from}:\n${m.text}`).join("\n\n");
-  const out = await rt.deliver(ref, body);
+  if (thread === null) {
+    process.stderr.write("dori: lead inbox queued; ask the OmO lead to run dori role lead with its shell tool\n");
+    return "queued";
+  }
+  const { batch, body } = batchFor(queued, thread ? THREAD_BYTES : Infinity);
+  const out = thread ? await deliverThread(d, thread, body) : await rt.deliver(ref, body);
   switch (out.kind) {
     case "delivered":
-      settleInbox(d, ref, queued);
-      return "delivered";
+      settleInbox(d, ref, batch);
+      return batch.length === queued.length ? "delivered" : "queued";
     case "no-agent":
       return "no-agent";
     case "not-ready":
@@ -138,10 +145,29 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
         out.kind === "typed"
           ? new DeliveryUncertain(out.failure, true, out.into)
           : new DeliveryUncertain(out.failure, false);
-      await recordUncertain(d, ref, queued, e, rt.kind);
+      await recordUncertain(d, ref, batch, e, thread ? "omo thread" : rt.kind);
       throw e;
     }
   }
+}
+
+/** One ordered prefix per flush. Count the wire format, not JS characters; never split an individual report. */
+function batchFor(messages: QueuedMessage[], limit: number) {
+  if (messages.length === 1) return { batch: messages, body: messages[0]?.text ?? "" };
+  const header = (n: number) => `${n} messages arrived while you were busy:`;
+  const parts: string[] = [];
+  let bytes = 0;
+  for (const m of messages) {
+    const n = parts.length + 1;
+    const part = `\n\n(${n}) from ${m.from}:\n${m.text}`;
+    if (Number.isFinite(limit)) {
+      bytes += Buffer.byteLength(part);
+      if (bytes + header(n).length > limit) break;
+    }
+    parts.push(part);
+  }
+  if (parts.length < 2) return { batch: messages.slice(0, 1), body: messages[0]?.text ?? "" };
+  return { batch: messages.slice(0, parts.length), body: header(parts.length) + parts.join("") };
 }
 
 /** Re-reads the inbox and drops the batch (delivered) or marks it with the failed attempt; messages queued meanwhile stay. */
