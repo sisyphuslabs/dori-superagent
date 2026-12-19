@@ -1,5 +1,6 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
+import { recordTurn } from "./inbox-turn.ts";
 import { Refusal } from "./refusal.ts";
 import { resolveTarget } from "./target.ts";
 import { refText } from "./refs.ts";
@@ -17,8 +18,8 @@ export type SendResult = "DELIVERED" | "QUEUED" | "HELD";
  * Delivers now when the pane can read; otherwise queues it for the duty loop (busy agents are never interrupted).
  * The command-line path: an uncertain delivery is a result, never an error (see settled).
  */
-export async function send(d: Deps, target: string, text: string, from: string): Promise<SendResult> {
-  return settled(sendOrThrow(d, target, text, from));
+export async function send(d: Deps, target: string, text: string, from: string, id?: string): Promise<SendResult> {
+  return settled(sendOrThrow(d, target, text, from, id));
 }
 
 /** send for the duty and hourly loops: throws DeliveryUncertain, having recorded it, so they report the failure. */
@@ -27,9 +28,10 @@ export async function sendOrThrow(
   target: string,
   text: string,
   from: string,
+  id?: string,
 ): Promise<"DELIVERED" | "QUEUED"> {
   const ref = resolveTarget(d, target);
-  d.store.enqueue(ref, { at: d.now(), from, text });
+  d.store.enqueue(ref, { at: d.now(), from, text, ...(id === undefined ? {} : { id }) });
   return (await flushInbox(d, ref)) === "delivered" ? "DELIVERED" : "QUEUED";
 }
 
@@ -115,6 +117,7 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       return typed.length === queued.length ? "held" : "queued";
     }
     settleInbox(d, ref, typed);
+    recordTurn(d, ref, typed, undefined);
     // Messages queued after the typed batch were not delivered by this Enter; they wait for the next pass.
     return typed.length === queued.length ? "delivered" : "queued";
   }
@@ -127,6 +130,7 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   switch (out.kind) {
     case "delivered":
       settleInbox(d, ref, queued);
+      recordTurn(d, ref, queued, out.turn);
       return "delivered";
     case "no-agent":
       return "no-agent";

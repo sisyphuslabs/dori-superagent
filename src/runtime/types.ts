@@ -59,6 +59,7 @@ export type CreateSpec = {
 export type DeliverWhen = "idle" | "working" | "any";
 /** `when`: the status the text may be typed under (hc: --if idle / --if working / none for "any"; "any" still never types into an `unknown` or `shell` session). `force`: type into a blocked agent (hc --force; herdr: no-op). */
 export type DeliverOptions = { readonly when?: DeliverWhen; readonly force?: boolean };
+/** `turn`: the runtime's number of the turn this delivery started (hc only), absent when the runtime cannot tell. */
 export type DeliverOutcome =
   | { readonly kind: "delivered"; readonly turn?: number; readonly started?: boolean }
   | { readonly kind: "no-agent" }

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { main } from "../src/cli.ts";
-import { flushInbox } from "../src/inbox.ts";
+import { flushInbox, send } from "../src/inbox.ts";
 import { dropQueued } from "../src/inbox-held.ts";
+import { interruptTurnFrom } from "../src/inbox-turn.ts";
 import type { SessionRef } from "../src/runtime/types.ts";
 import { terminal } from "./fake-hc.ts";
 import { World, href } from "./fake.ts";
@@ -96,6 +97,58 @@ describe("dori inbox drop on a forwarded inbox", () => {
   });
 });
 
+const LEAD: SessionRef = { runtime: "hc", id: "t1" };
+
+/** An omo lead on hc at turn 3; hc's turn number goes up each time its status leaves `working`. */
+function hcLead() {
+  const w = new World();
+  const d = w.deps({ runtime: "hc" });
+  const t = terminal();
+  w.hc.terminals.set("t1", t);
+  d.store.setRole("lead", LEAD);
+  const work = () => {
+    t.status = { state: "working", app: "omo" };
+  };
+  const stops = () => w.hc.calls.filter((c) => c[0] === "keys").length;
+  return { w, d, t, work, stops };
+}
+
+describe("dori interrupt --if-turn-from: only the turn that message started", () => {
+  test("the turn the message started is stopped", async () => {
+    const { d, work, stops } = hcLead();
+    expect(await send(d, "lead", "write a long answer", "chamini", "m1")).toBe("DELIVERED");
+    work();
+    expect((await interruptTurnFrom(d, "lead", "m1")).result).toBe("INTERRUPTED");
+    expect(stops()).toBe(1);
+  });
+
+  test("a turn started by another message, or by the lead itself after it, is left alone", async () => {
+    const { d, t, work, stops } = hcLead();
+    await send(d, "lead", "write a long answer", "chamini", "m1");
+    t.turn += 1;
+    work();
+    expect((await interruptTurnFrom(d, "lead", "m1")).result).toBe("NOT_CURRENT");
+    t.status = { state: "idle", app: "omo" };
+    expect(await send(d, "lead", "[REPORT] lane", "lane-a")).toBe("DELIVERED");
+    work();
+    expect((await interruptTurnFrom(d, "lead", "m1")).result).toBe("NOT_CURRENT");
+    expect(stops()).toBe(0);
+  });
+
+  test("a batch carrying the message is stopped, and its other messages are queued again", async () => {
+    const { d, t, work, stops } = hcLead();
+    work();
+    await send(d, "lead", "[REPORT] lane", "lane-a");
+    await send(d, "lead", "write a long answer", "chamini", "m1");
+    t.status = { state: "idle", app: "omo" };
+    expect(await flushInbox(d, LEAD)).toBe("delivered");
+    work();
+    expect((await interruptTurnFrom(d, "lead", "m1")).result).toBe("INTERRUPTED");
+    expect(stops()).toBe(1);
+    expect(d.store.queued(LEAD).map((m) => m.text)).toEqual(["[REPORT] lane"]);
+  });
+});
+
 describe("dori inbox drop on the command line", () => {
   test("prints DROPPED, and the dropped entry is never delivered", async () => {
     const s = setup();
@@ -113,6 +166,18 @@ describe("dori inbox drop on the command line", () => {
     expect(r).toEqual({ code: 0, out: "DROPPED w1:p2 2 queued entries" });
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["held"]);
     await expect(main(["inbox", "drop", "w1:p2", "2", "--all"], s.d)).rejects.toThrow(/not both/);
+  });
+
+  test("interrupt takes a message that is still queued out of the inbox and stops nothing", async () => {
+    const { w, d, t, work, stops } = hcLead();
+    work();
+    expect(await send(d, "lead", "write a long answer", "chamini", "m1")).toBe("QUEUED");
+    const r = await captureIo(() => main(["interrupt", "lead", "--if-turn-from", "m1"], d));
+    expect(r.out.startsWith("QUEUED hc:t1 m1:")).toBe(true);
+    expect(stops()).toBe(0);
+    t.status = { state: "idle", app: "omo" };
+    expect(await flushInbox(d, LEAD)).toBe("delivered");
+    expect(w.hc.sent).toEqual([]);
   });
 
   test("a dropped entry of a role target acts on that role's pane", async () => {
