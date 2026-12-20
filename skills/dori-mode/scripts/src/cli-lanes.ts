@@ -106,7 +106,9 @@ export const laneCommands: Readonly<Record<string, Command>> = {
   adopt,
   attach,
   "claim-done": async ({ key, need, lane, deps }) => {
-    console.log(await claimDone(deps, await lane(key), need("evidence")));
+    const claimed = await claimDone(deps, await lane(key), need("evidence"));
+    console.log(claimed);
+    if (claimed.startsWith("NOT_CLAIMED")) process.exit(2);
   },
   "object-done": async ({ key, values, lane, deps }) => {
     const reasons = (values["reason"] as string[] | undefined)?.map((r) => r.trim()).filter(Boolean) ?? [];
