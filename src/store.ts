@@ -130,10 +130,8 @@ export class Store {
   }
 
   /**
-   * Takes the session's inbox lock (`<inbox>.lock`, created O_EXCL, holding pid, host and time) and returns its release,
-   * or undefined while another flush holds it. A lock whose pid is dead on this host, or one from another host (or
-   * unreadable) older than INBOX_LOCK_STALE_MS, is taken over: it is renamed aside first, and when what was renamed is not the lock judged stale (another
-   * process took it over in between), it is put back and the lock counts as held.
+   * Returns a release function, or undefined when another flush owns the per-inbox writer reservation.
+   * Older lock files retain the original PID and age checks until the first successful takeover.
    */
   lockInbox(ref: SessionRef, now: number): (() => void) | undefined {
     return takeInboxLock(`${this.inboxPath(ref)}.lock`, now);
