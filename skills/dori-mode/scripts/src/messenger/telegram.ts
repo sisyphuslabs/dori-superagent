@@ -26,6 +26,7 @@ export class Telegram {
       this.clock,
       {
         method: "POST",
+        replayable: method === "getUpdates",
         url: `${this.base}/bot${this.botToken}/${method}`,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -39,7 +40,7 @@ export class Telegram {
       description?: string;
       error_code?: number;
     };
-    if (!body.ok)
+    if (res.status < 200 || res.status >= 300 || !body.ok)
       throw new MessengerError(`telegram ${method}: ${body.description ?? res.status}`, body.error_code ?? res.status);
     return body.result as T;
   }
