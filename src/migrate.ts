@@ -97,10 +97,10 @@ async function agentSession(d: Deps, s: Subject, j: MigrateJournal | undefined, 
   }
   if (j.phase === "hold" && j.briefPath === undefined) {
     const asked = resume === undefined ? await askCheckpoint(d, s, opts) : "stopped";
-    if (asked === "blocked" || asked === "working") {
+    if (asked !== "stopped" && asked !== "gone") {
       removeJournal(d.store.root, s.name);
       s.setHold(false);
-      opts.log(`DEFERRED ${s.name} ${asked === "blocked" ? "blocked" : `working past ${opts.waitMinutes} min`}`);
+      opts.log(`DEFERRED ${s.name} ${asked === "working" ? `working past ${opts.waitMinutes} min` : asked}`);
       return 0;
     }
     j = { ...j, briefPath: await capture(d, s, j, asked === "gone") };

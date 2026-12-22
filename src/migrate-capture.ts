@@ -39,24 +39,28 @@ export const askText = (d: Deps, name: string): string =>
   `[MIGRATE ${name}] write a handoff checkpoint now (goal, open todos, last state) to ${handoffPath(d, name)}, then stop`;
 
 /**
- * Step (2): asks the old agent for a checkpoint and waits until it stops working. `blocked` is returned without
- * delivering anything (a blocked agent waits for a person); `working` when it is still working after the wait.
+ * Step (2): ask the old agent for a checkpoint. Only a confirmed delivery may advance to polling.
+ * An idle probe cannot tell whether a refused or ambiguous prompt reached the agent.
  * `gone`: no agent there to ask (a gone session, a bare shell), so the capture says so.
  */
 export async function askCheckpoint(
   d: Deps,
   s: Subject,
   opts: MigrateOpts,
-): Promise<"stopped" | "gone" | "blocked" | "working"> {
+): Promise<
+  "stopped" | "gone" | "blocked" | "working" | "unknown" | "error" | `checkpoint ${"not-ready" | "typed" | "ambiguous"}`
+> {
   const rt = d.runtimes.for(s.from);
   const first = (await rt.probe(s.from)).status;
-  if (first === "blocked") return "blocked";
+  if (first === "blocked" || first === "unknown" || first === "error") return first;
   if (first === "gone" || first === "shell") return "gone";
   const out = await rt.deliver(s.from, askText(d, s.name), { when: first === "working" ? "working" : "idle" });
   if (out.kind === "no-agent") return "gone";
+  if (out.kind !== "delivered") return `checkpoint ${out.kind}`;
   const deadline = d.now() + opts.waitMinutes * 60_000;
   for (let status: AgentStatus = (await rt.probe(s.from)).status; ; status = (await rt.probe(s.from)).status) {
     if (status === "gone" || status === "shell") return "gone";
+    if (status === "blocked" || status === "unknown" || status === "error") return status;
     if (status !== "working") return "stopped";
     if (d.now() >= deadline) return "working";
     await opts.sleep(POLL_MS);

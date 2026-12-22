@@ -125,7 +125,8 @@ Each session ends with one line:
 
 - `MIGRATED <name> <old> -> <new>`: done.
 - `MIGRATE_ROLLBACK <name> <new> <why>`: verify failed. The replacement is closed, the inbox goes back unchanged with held entries still held, the hold is lifted, and the exit code is 3.
-- `DEFERRED <name> blocked` or `DEFERRED <name> working past N min`: nothing moved, and the hold is lifted.
+- `DEFERRED <name> blocked`, `unknown`, `error` or `working past N min` leaves the original session in place and lifts the hold.
+- `DEFERRED <name> checkpoint not-ready`, `checkpoint typed` or `checkpoint ambiguous` leaves the session and inbox in place. Check the old session and its input before trying again. The request might be pending or already submitted.
 - `SKIP <name> already on <runtime>`.
 
 `--dry-run` prints `PLAN <name> <old> -> <runtime>` with the number of queued messages and changes nothing. A run that was cut short resumes at the phase its journal recorded when it is started again, and a second `dori migrate` of the same session is refused while one runs.
