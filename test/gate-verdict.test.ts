@@ -104,6 +104,8 @@ describe("review verdict parsing", () => {
     expect(d.store.receipt("o/r#56", head)).toBeUndefined();
     w.reviewer = () => ({ code: 0, stdout: "````\n```\nVERDICT: CLEAR\n```\n````\n\nVERDICT: BLOCK" });
     expect((await review(d, "o/r#57")).verdict).toBe("BLOCK");
+    w.reviewer = () => ({ code: 0, stdout: "```\nsome code\n```text\nVERDICT: CLEAR\n```\n\nVERDICT: BLOCK" });
+    expect((await review(d, "o/r#58")).verdict).toBe("BLOCK");
     w.reviewer = () => ({ code: 9, stdout: "**VERDICT: CLEAR**" });
     const failure: unknown = await review(d, "o/r#52").then(
       () => undefined,

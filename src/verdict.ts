@@ -21,11 +21,12 @@ export function scanVerdicts(stdout: string): VerdictScan {
   const emphasised: Verdict[] = [];
   let fence: string | undefined;
   for (const raw of stdout.split(/\r?\n/)) {
-    const mark = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1];
+    const [, mark, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw) ?? [];
     if (mark) {
-      // A fence closes only on the same marker character with at least the opening run's length.
+      // A fence closes only on the same marker character with at least the opening run's length and nothing after it:
+      // inside a fence, a line such as ```text opens nothing and is part of the example.
       if (fence === undefined) fence = mark;
-      else if (mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
+      else if (mark[0] === fence[0] && mark.length >= fence.length && !rest?.trim()) fence = undefined;
       continue;
     }
     if (fence !== undefined || MARKER.test(raw) || /^\s/.test(raw)) continue;
