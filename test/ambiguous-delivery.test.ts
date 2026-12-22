@@ -144,7 +144,7 @@ describe("a pending Enter with newer messages queued (#89 review)", () => {
         at: w.clock - 1,
         from: "cli",
         text: "FIRST",
-        attempt: { at: w.clock - 1, state: "typed", detail: "key press failed" },
+        attempt: { at: w.clock - 1, state: "typed", agent: "pi", pgid: 101, detail: "key press failed" },
       },
     ]);
     expect(await send(d, "lead", "SECOND", "cli")).toBe("QUEUED");

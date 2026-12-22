@@ -6,7 +6,7 @@ import { dropQueued } from "../src/inbox-held.ts";
 import type { SessionRef } from "../src/runtime/types.ts";
 import { terminal } from "./fake-hc.ts";
 import { World, href } from "./fake.ts";
-import { captureIo, setup } from "./inbox-setup.ts";
+import { captureIo, selectEntry, setup } from "./inbox-setup.ts";
 
 const P = href("w1:p2");
 const q = (text: string, at: number) => ({ at, from: "cli", text });
@@ -16,31 +16,31 @@ describe("dori inbox drop: throwing away a queued entry that must never be deliv
   test("drop takes one queued entry out and leaves the rest in order", () => {
     const s = setup();
     s.d.store.saveInbox(P, [q("one", 1), q("two", 2), q("three", 3)]);
-    expect(dropQueued(s.d, "w1:p2", 2, false)).toEqual({ paneId: "w1:p2", dropped: 1 });
+    expect(dropQueued(s.d, "w1:p2", selectEntry(s.d, 2))).toEqual({ paneId: "w1:p2", dropped: 1 });
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["one", "three"]);
-    expect(dropQueued(s.d, "w1:p2", 1, false)).toEqual({ paneId: "w1:p2", dropped: 1 });
+    expect(dropQueued(s.d, "w1:p2", selectEntry(s.d, 1))).toEqual({ paneId: "w1:p2", dropped: 1 });
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["three"]);
   });
 
   test("a held entry is refused and nothing changes: it may have reached the pane, so ack settles it", () => {
     const s = setup();
     s.d.store.saveInbox(P, [{ ...q("held", 1), attempt: held }, q("plain", 2)]);
-    expect(() => dropQueued(s.d, "w1:p2", 1, false)).toThrow(/held.*dori inbox ack/);
+    expect(() => dropQueued(s.d, "w1:p2", selectEntry(s.d, 1))).toThrow(/held.*dori inbox ack/);
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["held", "plain"]);
   });
 
   test("a typed entry is refused and nothing changes: it is in the pane's input already", () => {
     const s = setup();
     s.d.store.saveInbox(P, [{ ...q("typed", 1), attempt: { at: 2, state: "typed" as const } }, q("plain", 2)]);
-    expect(() => dropQueued(s.d, "w1:p2", 1, false)).toThrow(/typed into the pane/);
+    expect(() => dropQueued(s.d, "w1:p2", selectEntry(s.d, 1))).toThrow(/typed into the pane/);
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["typed", "plain"]);
   });
 
   test("an index that is not in the inbox is refused, and so is one that is not a number", () => {
     const s = setup();
     s.d.store.saveInbox(P, [q("only", 1)]);
-    expect(() => dropQueued(s.d, "w1:p2", 2, false)).toThrow(/no entry 2/);
-    expect(() => dropQueued(s.d, "w1:p2", Number.NaN, false)).toThrow(/no entry NaN/);
+    expect(() => dropQueued(s.d, "w1:p2", "2")).toThrow(/no entry 2/);
+    expect(() => dropQueued(s.d, "w1:p2", "bad")).toThrow(/no entry NaN/);
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["only"]);
   });
 
@@ -48,8 +48,8 @@ describe("dori inbox drop: throwing away a queued entry that must never be deliv
     const s = setup();
     s.d.store.saveInbox(P, [q("one", 1)]);
     const release = s.d.store.lockInbox(P, s.w.clock)!;
-    expect(() => dropQueued(s.d, "w1:p2", 1, false)).toThrow(/being flushed/);
-    expect(() => dropQueued(s.d, "w1:p2", Number.NaN, true)).toThrow(/being flushed/);
+    expect(() => dropQueued(s.d, "w1:p2", selectEntry(s.d, 1))).toThrow(/being flushed/);
+    expect(() => dropQueued(s.d, "w1:p2", null)).toThrow(/being flushed/);
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["one"]);
     release();
   });
@@ -62,9 +62,9 @@ describe("dori inbox drop: throwing away a queued entry that must never be deliv
       { ...q("typed", 3), attempt: { at: 4, state: "typed" as const } },
       q("plain-b", 5),
     ]);
-    expect(dropQueued(s.d, "w1:p2", Number.NaN, true)).toEqual({ paneId: "w1:p2", dropped: 2 });
+    expect(dropQueued(s.d, "w1:p2", null)).toEqual({ paneId: "w1:p2", dropped: 2 });
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["held", "typed"]);
-    expect(() => dropQueued(s.d, "w1:p2", Number.NaN, true)).toThrow(/no queued entry/);
+    expect(() => dropQueued(s.d, "w1:p2", null)).toThrow(/no queued entry/);
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["held", "typed"]);
   });
 });
@@ -89,7 +89,7 @@ describe("dori inbox drop on a forwarded inbox", () => {
     const { d, old, oldWriter } = forwarded();
     d.store.saveInbox(NEW, [m("moved", 1)]);
     oldWriter(m("late", 2));
-    expect(dropQueued(d, "w1:p3", 2, false)).toEqual({ paneId: "hc:t7", dropped: 1 });
+    expect(dropQueued(d, "w1:p3", selectEntry(d, 2, "w1:p3"))).toEqual({ paneId: "hc:t7", dropped: 1 });
     expect(d.store.queued(NEW).map((x) => x.text)).toEqual(["moved"]);
     expect(d.store.queued(OLD)).toEqual([]);
     expect(existsSync(`${old}.forward`)).toBe(true);
@@ -100,8 +100,9 @@ describe("dori inbox drop on the command line", () => {
   test("prints DROPPED, and the dropped entry is never delivered", async () => {
     const s = setup();
     s.d.store.saveInbox(P, [q("stale", 1), q("keep", 2)]);
-    const r = await captureIo(() => main(["inbox", "drop", "w1:p2", "1"], s.d));
-    expect(r).toEqual({ code: 0, out: "DROPPED w1:p2 1" });
+    const chosen = selectEntry(s.d, 1);
+    const r = await captureIo(() => main(["inbox", "drop", "w1:p2", chosen], s.d));
+    expect(r).toEqual({ code: 0, out: `DROPPED w1:p2 ${chosen}` });
     expect(await flushInbox(s.d, P)).toBe("delivered");
     expect(s.pane.received).toEqual(["keep"]);
   });
@@ -119,8 +120,9 @@ describe("dori inbox drop on the command line", () => {
     const s = setup();
     s.d.store.setRole("duty", P);
     s.d.store.saveInbox(P, [q("stale", 1), q("keep", 2)]);
-    const r = await captureIo(() => main(["inbox", "drop", "duty", "1"], s.d));
-    expect(r).toEqual({ code: 0, out: "DROPPED w1:p2 1" });
+    const chosen = selectEntry(s.d, 1);
+    const r = await captureIo(() => main(["inbox", "drop", "duty", chosen], s.d));
+    expect(r).toEqual({ code: 0, out: `DROPPED w1:p2 ${chosen}` });
     expect(s.d.store.queued(P).map((m) => m.text)).toEqual(["keep"]);
   });
 });

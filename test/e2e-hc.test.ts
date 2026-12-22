@@ -115,7 +115,7 @@ test.skipIf(!hcBin)(
       .filter(Boolean);
     expect(entries).toHaveLength(1);
     expect(entries[0]).toContain("QUEUED-E2E");
-    expect(await dori(laneHome, "inbox", "list", `hc:${plain}`)).toMatch(/^1 queued from cli /m);
+    expect(await dori(laneHome, "inbox", "list", `hc:${plain}`)).toMatch(/^1@[0-9a-f]{24} queued from cli /m);
     expect(await screen(plain)).not.toContain("QUEUED-E2E");
   },
   60_000,

@@ -43,6 +43,8 @@ export type DeliveryAttempt = {
   detail?: string;
   agent?: string;
   pgid?: number;
+  /** A held paste may still be in the input. New typing could submit it. */
+  pendingInput?: boolean;
 };
 
 /** A flush lock from another host (or an unreadable one) older than this is taken over; on this host only a dead pid frees it (#108). */

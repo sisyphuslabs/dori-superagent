@@ -1,8 +1,13 @@
 import { expect } from "bun:test";
+import type { Deps } from "../src/harness.ts";
+import { inboxList } from "../src/inbox-held.ts";
 import { send } from "../src/inbox.ts";
 import { World, href } from "./fake.ts";
 
 export const NOT_READY = '{"error":{"code":"agent_not_ready"}}';
+
+export const selectEntry = (d: Deps, index: number, target = "w1:p2") =>
+  inboxList(d, target).entries[index - 1]!.selector;
 
 export function setup() {
   const w = new World();

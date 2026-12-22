@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Deps } from "./harness.ts";
+import { unverifiedInput } from "./inbox.ts";
 import { renderHandoff } from "./migrate-brief.ts";
 import type { AgentStatus, CreateSpec, RuntimeKind, SessionRef } from "./runtime/types.ts";
 import type { MigrateJournal } from "./store-journal.ts";
@@ -52,6 +53,7 @@ export async function askCheckpoint(
   const first = (await rt.probe(s.from)).status;
   if (first === "blocked") return "blocked";
   if (first === "gone" || first === "shell") return "gone";
+  if (unverifiedInput(d.store.queued(s.from))) return "blocked";
   const out = await rt.deliver(s.from, askText(d, s.name), { when: first === "working" ? "working" : "idle" });
   if (out.kind === "no-agent") return "gone";
   const deadline = d.now() + opts.waitMinutes * 60_000;

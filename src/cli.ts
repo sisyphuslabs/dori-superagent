@@ -114,23 +114,25 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
         const { paneId, entries } = inboxList(d, target);
         if (entries.length === 0) console.log(`EMPTY ${paneId}`);
         for (const e of entries)
-          console.log(`${e.index} ${e.state} from ${e.from} queued ${new Date(e.at).toISOString()} ${e.preview}`);
+          console.log(`${e.selector} ${e.state} from ${e.from} queued ${new Date(e.at).toISOString()} ${e.preview}`);
         return 0;
       }
       if (x === "ack" || x === "resend") {
-        const index = Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const paneId = releaseHeld(d, target, index, x);
+        const selector = need(a.pos[3], "entry selector (see dori inbox list)");
+        const paneId = releaseHeld(d, target, selector, x);
         console.log(
-          x === "ack" ? `ACKED ${paneId} ${index}` : `RELEASED ${paneId} ${index}: the next flush delivers it`,
+          x === "ack" ? `ACKED ${paneId} ${selector}` : `RELEASED ${paneId} ${selector}: the next flush delivers it`,
         );
         return 0;
       }
       if (x === "drop") {
         const all = one(a, "all") === "true";
-        if (all && a.pos[3] !== undefined) throw new Refusal("give either an entry index or --all, not both");
-        const index = all ? Number.NaN : Number(need(a.pos[3], "entry index (see dori inbox list)"));
-        const { paneId, dropped } = dropQueued(d, target, index, all);
-        console.log(all ? `DROPPED ${paneId} ${dropped} queued entries` : `DROPPED ${paneId} ${index}`);
+        if (all && a.pos[3] !== undefined) throw new Refusal("give either a selector or --all, not both");
+        const selector = all ? null : need(a.pos[3], "entry selector (see dori inbox list)");
+        const { paneId, dropped } = dropQueued(d, target, selector);
+        console.log(
+          selector === null ? `DROPPED ${paneId} ${dropped} queued entries` : `DROPPED ${paneId} ${selector}`,
+        );
         return 0;
       }
       throw new Refusal(`unknown inbox command ${x}\n\n${USAGE}`);

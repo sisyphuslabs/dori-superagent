@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { main } from "../src/cli.ts";
 import { dutyTick } from "../src/duty.ts";
-import { captureIo, setup, typedEntry } from "./inbox-setup.ts";
+import { captureIo, selectEntry, setup, typedEntry } from "./inbox-setup.ts";
 import { href } from "./fake.ts";
 
 // #108: follow-ups to #89 (PR 102).
@@ -82,15 +82,15 @@ describe("releasing held entries: dori inbox list | ack | resend (#108 2)", () =
     return long;
   }
 
-  test("list prints index, state, sender and queued time, and at most the first 60 characters JSON-escaped", async () => {
+  test("list prints selector, state, sender and queued time, and at most the first 60 characters JSON-escaped", async () => {
     const s = setup();
     const long = heldInbox(s);
     const r = await captureIo(() => main(["inbox", "list", "w1:p2"], s.d));
     expect(r.code).toBe(0);
     expect(r.out.split("\n")).toEqual([
-      `1 held from lane-a queued 1970-01-01T00:00:00.000Z ${JSON.stringify(long.slice(0, 60))}...`,
-      `2 typed from cli queued 1970-01-01T00:01:00.000Z "typed one"`,
-      `3 queued from duty queued 1970-01-01T00:02:00.000Z "plain"`,
+      `${selectEntry(s.d, 1)} held from lane-a queued 1970-01-01T00:00:00.000Z ${JSON.stringify(long.slice(0, 60))}...`,
+      `${selectEntry(s.d, 2)} typed from cli queued 1970-01-01T00:01:00.000Z "typed one"`,
+      `${selectEntry(s.d, 3)} queued from duty queued 1970-01-01T00:02:00.000Z "plain"`,
     ]);
     expect(r.out).not.toContain("x".repeat(61));
   });
@@ -99,16 +99,17 @@ describe("releasing held entries: dori inbox list | ack | resend (#108 2)", () =
     const s = setup();
     heldInbox(s);
     s.d.store.setRole("duty", href("w1:p2"));
-    const r = await captureIo(() => main(["inbox", "ack", "duty", "1"], s.d));
-    expect(r).toEqual({ code: 0, out: "ACKED w1:p2 1" });
+    const chosen = selectEntry(s.d, 1);
+    const r = await captureIo(() => main(["inbox", "ack", "duty", chosen], s.d));
+    expect(r).toEqual({ code: 0, out: `ACKED w1:p2 ${chosen}` });
     expect(s.d.store.queued(href("w1:p2")).map((m) => m.text)).toEqual(["typed one", "plain"]);
   });
 
   test("ack and resend refuse an entry that is not held, and an index out of range", async () => {
     const s = setup();
     heldInbox(s);
-    await expect(main(["inbox", "ack", "w1:p2", "2"], s.d)).rejects.toThrow(/not held/);
-    await expect(main(["inbox", "resend", "w1:p2", "3"], s.d)).rejects.toThrow(/not held/);
+    await expect(main(["inbox", "ack", "w1:p2", selectEntry(s.d, 2)], s.d)).rejects.toThrow(/not held/);
+    await expect(main(["inbox", "resend", "w1:p2", selectEntry(s.d, 3)], s.d)).rejects.toThrow(/not held/);
     await expect(main(["inbox", "ack", "w1:p2", "4"], s.d)).rejects.toThrow(/no entry 4/);
     await expect(main(["inbox", "ack", "w1:p2", "x"], s.d)).rejects.toThrow(/no entry/);
     expect(s.d.store.queued(href("w1:p2"))).toHaveLength(3);
@@ -123,8 +124,9 @@ describe("releasing held entries: dori inbox list | ack | resend (#108 2)", () =
       expect.objectContaining({ pane: "w1:p2", action: "delivery-ambiguous" }),
     );
     expect(s.pane.received).toEqual([]);
-    const r = await captureIo(() => main(["inbox", "resend", "w1:p2", "1"], s.d));
-    expect(r.out).toBe("RELEASED w1:p2 1: the next flush delivers it");
+    const chosen = selectEntry(s.d, 1);
+    const r = await captureIo(() => main(["inbox", "resend", "w1:p2", chosen], s.d));
+    expect(r.out).toBe(`RELEASED w1:p2 ${chosen}: the next flush delivers it`);
     expect(s.d.store.queued(href("w1:p2"))).toEqual([{ at: 0, from: "cli", text: "again" }]);
     expect(await dutyTick(s.d)).toEqual([{ pane: "w1:p2", action: "flushed" }]);
     expect(await dutyTick(s.d)).toEqual([]);

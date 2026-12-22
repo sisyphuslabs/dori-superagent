@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { Refusal } from "../src/refusal.ts";
 import { dutyTick } from "../src/duty.ts";
 import { send } from "../src/inbox.ts";
-import { releaseHeld } from "../src/inbox-held.ts";
+import { inboxList, releaseHeld } from "../src/inbox-held.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
 import { href } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
@@ -105,11 +105,12 @@ describe("lanes", () => {
       { at, from: "cli", text: "stop before pushing", attempt: { at, state: "ambiguous", detail: "timeout" } },
     ]);
     lead.received.length = 0;
+    const chosen = inboxList(d, "fix-login").entries[0]!.selector;
     await expect(ready(d, "fix-login", "fixed", ["https://github.com/o/r/pull/1"])).rejects.toThrow(
-      `1 held from cli queued ${new Date(at).toISOString()} "stop before pushing"\n    if it reached you: dori inbox ack ${lane.paneId} 1`,
+      `1 held from cli queued ${new Date(at).toISOString()} "stop before pushing"\n    if it reached you: dori inbox ack ${lane.paneId} ${chosen}`,
     );
     expect(lead.received).toEqual([]);
-    releaseHeld(d, "fix-login", 1, "ack");
+    releaseHeld(d, "fix-login", chosen, "ack");
     await ready(d, "fix-login", "fixed", ["https://github.com/o/r/pull/1"]);
     expect(d.store.lane("fix-login")!.status).toBe("ready");
   });

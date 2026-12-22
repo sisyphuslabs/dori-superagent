@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
 import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
@@ -77,6 +78,16 @@ export async function flushInbox(d: Deps, from: SessionRef): Promise<"delivered"
   }
 }
 
+export function unverifiedInput(messages: readonly QueuedMessage[]): boolean {
+  if (messages.some((m) => m.attempt?.pendingInput)) return true;
+  const typed = messages.filter((m) => m.attempt?.state === "typed");
+  const into = typed[0]?.attempt;
+  return (
+    !!into &&
+    ((!into.agent && !into.pgid) || typed.some((m) => m.attempt?.agent !== into.agent || m.attempt?.pgid !== into.pgid))
+  );
+}
+
 async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "queued" | "no-agent" | "held"> {
   // Re-read under the lock: the flush that held it may have delivered these meanwhile.
   const all = d.store.queued(ref);
@@ -87,7 +98,7 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
   const { status } = await rt.probe(ref);
   // Before the held check, so a gone session with only held messages says so instead of delivery-ambiguous forever (#108).
   if (status === "gone") throw new Refusal(`pane ${refText(ref)} is gone; ${all.length} message(s) kept in its inbox`);
-  if (queued.length === 0) return "held";
+  if (queued.length === 0 || all.some((m) => m.attempt?.pendingInput)) return "held";
   const typed = queued.filter((m) => m.attempt?.state === "typed");
   if (status === "shell") {
     // The agent the text was typed into is gone from the session: an Enter later would go to another agent's empty input.
@@ -103,6 +114,10 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
       ...(first.attempt?.agent !== undefined ? { agent: first.attempt.agent } : {}),
       ...(first.attempt?.pgid !== undefined ? { pgid: first.attempt.pgid } : {}),
     };
+    if (unverifiedInput(typed)) {
+      await holdTyped(d, ref, typed, "the pending input has no single recorded recipient");
+      return typed.length === queued.length ? "held" : "queued";
+    }
     let submitted: Awaited<ReturnType<typeof rt.submitTyped>>;
     try {
       submitted = await rt.submitTyped(ref, into);
@@ -147,8 +162,10 @@ async function flushLocked(d: Deps, ref: SessionRef): Promise<"delivered" | "que
 /** Re-reads the inbox and drops the batch (delivered) or marks it with the failed attempt; messages queued meanwhile stay. */
 function settleInbox(d: Deps, ref: SessionRef, batch: readonly QueuedMessage[], attempt?: DeliveryAttempt): void {
   const left = [...batch];
-  const rest = d.store.queued(ref).flatMap((m) => {
-    const i = left.findIndex((b) => b.at === m.at && b.from === m.from && b.text === m.text);
+  const before = d.store.queued(ref);
+  const rest = before.flatMap((m) => {
+    // A held copy can share the sender, timestamp and full text of a later delivery.
+    const i = left.findIndex((b) => isDeepStrictEqual(b, m));
     if (i < 0) return [m];
     left.splice(i, 1);
     return attempt ? [{ ...m, attempt }] : [];
@@ -182,7 +199,7 @@ async function recordUncertain(
 
 /** Typed text whose agent left or changed (#108): it may sit in a lost input, so it is held like an ambiguous batch. */
 async function holdTyped(d: Deps, ref: SessionRef, typed: readonly QueuedMessage[], why: string): Promise<void> {
-  settleInbox(d, ref, typed, { at: d.now(), state: "ambiguous", detail: why });
+  settleInbox(d, ref, typed, { at: d.now(), state: "ambiguous", detail: why, pendingInput: true });
   await noticeHeld(d, ref, typed, why);
 }
 
@@ -192,7 +209,7 @@ async function noticeHeld(d: Deps, ref: SessionRef, batch: readonly QueuedMessag
   const which = batch.map((m) => `from ${m.from} queued ${new Date(m.at).toISOString()}`).join(", ");
   const text =
     `[DELIVERY-AMBIGUOUS ${paneId}] ${batch.length} message(s) (${which}) may or may not have reached the pane; ${why}. ` +
-    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <index>; if it did, dori inbox ack ${paneId} <index>.`;
+    `Held and not resent. Check the pane and see dori inbox list ${paneId}: if it did not arrive, dori inbox resend ${paneId} <selector>; if it did, dori inbox ack ${paneId} <selector>.`;
   try {
     await tellLead(d, text, NOTICE_FROM);
   } catch (err) {

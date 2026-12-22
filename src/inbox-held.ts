@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
+import type { QueuedMessage } from "./store-types.ts";
 import type { Deps } from "./harness.ts";
-import { send, type SendResult } from "./inbox.ts";
+import { send, type SendResult, unverifiedInput } from "./inbox.ts";
 import { refText } from "./refs.ts";
 import { Refusal } from "./refusal.ts";
 import type { SessionRef } from "./runtime/types.ts";
@@ -14,6 +16,9 @@ export async function sendToShell(d: Deps, target: string, text: string, from: s
   const ref = resolveTarget(d, target);
   const rt = d.runtimes.for(ref);
   if ((await rt.probe(ref)).status !== "shell") return send(d, target, text, from);
+  const inbox = d.store.queued(ref);
+  if (unverifiedInput(inbox) || inbox.some((m) => m.attempt?.state === "typed"))
+    throw new Refusal(`check unresolved input before sending to the shell (see dori inbox list ${target})`);
   if (await rt.typeIntoShell(ref, text)) return "DELIVERED";
   d.store.enqueue(ref, { at: d.now(), from, text });
   return "QUEUED";
@@ -23,6 +28,7 @@ export async function sendToShell(d: Deps, target: string, text: string, from: s
 
 export type InboxEntry = {
   index: number;
+  selector: string;
   state: "queued" | "typed" | "held";
   from: string;
   at: number;
@@ -30,6 +36,24 @@ export type InboxEntry = {
 };
 
 const PREVIEW_CHARS = 60;
+
+// Include the resolved destination, complete text and delivery attempts. A preview or timestamp can match two entries.
+const revision = (paneId: string, msgs: readonly QueuedMessage[]) =>
+  createHash("sha256")
+    .update(JSON.stringify([paneId, msgs]))
+    .digest("hex")
+    .slice(0, 24);
+
+function select(paneId: string, msgs: readonly QueuedMessage[], selector: string) {
+  const index = Number(selector.split("@", 1)[0]);
+  const m = Number.isInteger(index) ? msgs[index - 1] : undefined;
+  if (!m) throw new Refusal(`no entry ${index} in the inbox of ${paneId} (see dori inbox list ${paneId})`);
+  if (selector !== `${index}@${revision(paneId, msgs)}`)
+    throw new Refusal(
+      `missing or stale selection for ${paneId}; copy the current selector from dori inbox list ${paneId}`,
+    );
+  return { index, m };
+}
 
 /** Where a session's inbox lives now (its `.forward` target, if it moved), with forwarded entries merged in unless a flush holds the lock. */
 export function currentInbox(d: Deps, from: SessionRef): SessionRef {
@@ -47,8 +71,11 @@ export function currentInbox(d: Deps, from: SessionRef): SessionRef {
 /** A session's queued messages, 1-based in inbox order. The text is never shown whole: its first 60 characters, JSON-escaped. */
 export function inboxList(d: Deps, target: string): { paneId: string; entries: InboxEntry[] } {
   const ref = currentInbox(d, resolveTarget(d, target));
-  const entries = d.store.queued(ref).map((m, i): InboxEntry => ({
+  const messages = d.store.queued(ref);
+  const rev = revision(refText(ref), messages);
+  const entries = messages.map((m, i): InboxEntry => ({
     index: i + 1,
+    selector: `${i + 1}@${rev}`,
     state: m.attempt?.state === "ambiguous" ? "held" : m.attempt?.state === "typed" ? "typed" : "queued",
     from: m.from,
     at: m.at,
@@ -62,7 +89,7 @@ export function inboxList(d: Deps, target: string): { paneId: string; entries: I
  * Only held entries: a typed one is in the session's input already, and a queued one is delivered anyway. Runs under
  * the inbox lock, so a flush in progress cannot overwrite the change. Returns the session as refText.
  */
-export function releaseHeld(d: Deps, target: string, index: number, how: "ack" | "resend"): string {
+export function releaseHeld(d: Deps, target: string, selector: string, how: "ack" | "resend"): string {
   const named = resolveTarget(d, target);
   const ref = d.store.forwardOf(named) ?? named;
   const paneId = refText(ref);
@@ -71,11 +98,7 @@ export function releaseHeld(d: Deps, target: string, index: number, how: "ack" |
   try {
     d.store.mergeForwarded(ref);
     const msgs = d.store.queued(ref);
-    const m = Number.isInteger(index) ? msgs[index - 1] : undefined;
-    if (!m)
-      throw new Refusal(
-        `no entry ${index} in the inbox of ${paneId} (${msgs.length} entries; see dori inbox list ${target})`,
-      );
+    const { index, m } = select(paneId, msgs, selector);
     if (m.attempt?.state !== "ambiguous")
       throw new Refusal(`entry ${index} of ${paneId} is not held; only held entries can be acked or resent`);
     const { attempt: _, ...fresh } = m;
@@ -96,7 +119,7 @@ export function releaseHeld(d: Deps, target: string, index: number, how: "ack" |
  * of the inbox and leaves the rest. Runs under the inbox lock, so a flush in progress cannot overwrite the change.
  * Returns the session as refText and the number of entries dropped.
  */
-export function dropQueued(d: Deps, target: string, index: number, all: boolean): { paneId: string; dropped: number } {
+export function dropQueued(d: Deps, target: string, selector: string | null): { paneId: string; dropped: number } {
   const named = resolveTarget(d, target);
   const ref = d.store.forwardOf(named) ?? named;
   const paneId = refText(ref);
@@ -105,21 +128,17 @@ export function dropQueued(d: Deps, target: string, index: number, all: boolean)
   try {
     d.store.mergeForwarded(ref);
     const msgs = d.store.queued(ref);
-    if (all) {
+    if (selector === null) {
       const kept = msgs.filter((m) => m.attempt !== undefined);
       if (kept.length === msgs.length)
         throw new Refusal(`no queued entry in the inbox of ${paneId} can be dropped (see dori inbox list ${target})`);
       d.store.saveInbox(ref, kept);
       return { paneId, dropped: msgs.length - kept.length };
     }
-    const m = Number.isInteger(index) ? msgs[index - 1] : undefined;
-    if (!m)
-      throw new Refusal(
-        `no entry ${index} in the inbox of ${paneId} (${msgs.length} entries; see dori inbox list ${target})`,
-      );
+    const { index, m } = select(paneId, msgs, selector);
     if (m.attempt?.state === "ambiguous")
       throw new Refusal(
-        `entry ${index} of ${paneId} is held: it may already have reached the pane, so ack it if it did (dori inbox ack ${paneId} ${index}); drop is for queued entries only`,
+        `entry ${index} of ${paneId} is held: it may already have reached the pane, so ack it if it did (dori inbox ack ${paneId} ${selector}); drop is for queued entries only`,
       );
     if (m.attempt !== undefined)
       throw new Refusal(

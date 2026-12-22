@@ -131,7 +131,7 @@ function unreadRefusal(d: Deps, key: string): string | undefined {
   const lines = entries.map((e) => {
     const line = `  ${e.index} ${e.state} from ${e.from} queued ${new Date(e.at).toISOString()} ${e.preview}`;
     return e.state === "held"
-      ? `${line}\n    if it reached you: dori inbox ack ${paneId} ${e.index}; if not: dori inbox resend ${paneId} ${e.index}`
+      ? `${line}\n    if it reached you: dori inbox ack ${paneId} ${e.selector}; if not: dori inbox resend ${paneId} ${e.selector}`
       : line;
   });
   return (
