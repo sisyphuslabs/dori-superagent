@@ -1,21 +1,56 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { shq } from "./delivery.ts";
+import { listMachines, pickMachine, probeFleet } from "./fleet.ts";
 import { prompt, type Deps } from "./harness.ts";
+import { runHook } from "./hooks.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
 import { inboxList } from "./inbox-held.ts";
+import {
+  activeVaultSecretIds,
+  spawnLaneVaultProxy,
+  stopLaneVaultProxy,
+  vaultBriefNote,
+  type LaneVaultProxy,
+} from "./lane-vault.ts";
+import { selectConfiguredModel } from "./model-dispatch.ts";
+import type { WorkProfile } from "./models.ts";
 import { Refusal } from "./refusal.ts";
-import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
-import { openSession } from "./runtime/types.ts";
+import { openSession, type SessionRef } from "./runtime/types.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
+
+async function resolveLaneMachine(d: Deps, opts: { machine?: string; fleetTag?: string }): Promise<string | undefined> {
+  const configured = listMachines(d.store.root);
+  if (opts.machine !== undefined) {
+    if (opts.machine !== "local" && !configured.some((m) => m.name === opts.machine)) {
+      throw new Refusal(`unknown fleet machine: ${opts.machine}`);
+    }
+    return opts.machine;
+  }
+  if (opts.fleetTag !== undefined || configured.length > 0) {
+    const picked = pickMachine(await probeFleet(d, opts.fleetTag ? { tag: opts.fleetTag } : {}));
+    if (!picked.ok) throw new Refusal(`no eligible fleet machine: ${picked.reason}`);
+    return picked.machine.name;
+  }
+  return undefined;
+}
 
 export async function startLane(
   d: Deps,
   key: string,
   briefFile: string,
-  opts: { cwd?: string; group?: string } = {},
+  opts: {
+    cwd?: string;
+    group?: string;
+    model?: string;
+    profile?: WorkProfile;
+    machine?: string;
+    fleetTag?: string;
+    vaultProxy?: boolean;
+    startProxy?: (laneKey: string) => Promise<LaneVaultProxy>;
+  } = {},
 ): Promise<Lane> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(key);
@@ -26,25 +61,69 @@ export async function startLane(
   const cwd = resolve(opts.cwd ?? process.cwd());
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
-  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
+  const rt = d.runtimes.default;
+  const machine = await resolveLaneMachine(d, {
+    ...(opts.machine !== undefined ? { machine: opts.machine } : {}),
+    ...(opts.fleetTag !== undefined ? { fleetTag: opts.fleetTag } : {}),
+  });
+  const remoteHc = rt.kind === "hc" && machine !== undefined && machine !== "local";
+  if (!remoteHc && !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
+  const pickedModel = selectConfiguredModel(d.store.root, {
+    ...(opts.model ? { explicit: opts.model } : {}),
+    ...(opts.profile ? { profile: opts.profile } : {}),
+    now: d.now(),
+  });
+
+  const secretIds = activeVaultSecretIds(d.store.root);
   const briefPath = d.store.briefPath(key);
   const footer = prompt("lane-footer.md", { key, dori: d.doriCmd });
-  await Bun.write(briefPath, `${readFileSync(briefFile, "utf8").trimEnd()}\n\n${footer}`);
+  const vaultNote = secretIds.length > 0 ? `\n\n${vaultBriefNote(d.doriCmd, secretIds)}` : "";
+  const renderedBrief = `${readFileSync(briefFile, "utf8").trimEnd()}\n\n${footer}${vaultNote}`;
+  await Bun.write(briefPath, renderedBrief);
+
+  const remoteBrief = `.dori/briefs/${key}.md`;
+  if (remoteHc) {
+    const sync = await d.exec("hc", ["file", "write", "--on", machine, remoteBrief], { stdin: renderedBrief });
+    if (sync.code !== 0) {
+      const detail = (sync.stderr || sync.stdout).trim() || `exit ${sync.code}`;
+      throw new Refusal(`failed to sync brief to ${machine}: ${detail}`);
+    }
+  }
 
   // The group is the caller's own when it runs in a session of the selected runtime (a lane opened from the lead's
   // workspace stays there); otherwise herdr gets a new "dori" workspace and hc this home's group label.
-  const rt = d.runtimes.default;
   const self = d.runtimes.selfAny(process.env);
   const group =
     opts.group ??
     (self?.runtime === rt.kind ? self.group : undefined) ??
     (rt.kind === "herdr" ? await rt.createGroup("dori", cwd) : groupId(d.store.root));
-  const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
-  const ref = await openSession(
-    rt,
-    { name: key, role: "lane", container: "tab", cwd, env: { DORI_LANE: key, DORI_HOME: d.store.root }, group },
-    `${d.agentCmd} ${shq(kickoff)}`,
-  );
+  const env: Record<string, string> = { DORI_LANE: key, DORI_HOME: d.store.root };
+  if (machine !== undefined) env["DORI_MACHINE"] = machine;
+  if (secretIds.length > 0) env["DORI_VAULT_SECRETS"] = secretIds.join(",");
+  const proxy =
+    opts.vaultProxy === true ? await (opts.startProxy ?? ((k) => spawnLaneVaultProxy(d, k)))(key) : undefined;
+  if (proxy) {
+    env["DORI_VAULT_PROXY_URL"] = proxy.url;
+    env["DORI_VAULT_PROXY_TOKEN"] = proxy.token;
+  }
+
+  const kickoffBrief = remoteHc ? remoteBrief : briefPath;
+  const kickoff = `Read your brief at ${kickoffBrief} and execute it. Your lane key is ${key}.`;
+  const cmd = pickedModel.model
+    ? `${d.agentCmd} --model ${shq(pickedModel.model)} ${shq(kickoff)}`
+    : `${d.agentCmd} ${shq(kickoff)}`;
+  const sessionCwd = remoteHc ? (opts.cwd ?? "") : cwd;
+  let ref: SessionRef;
+  try {
+    ref = await openSession(
+      rt,
+      { name: key, role: "lane", container: "tab", cwd: sessionCwd, env, group, ...(remoteHc ? { machine } : {}) },
+      cmd,
+    );
+  } catch (err) {
+    stopLaneVaultProxy(proxy?.pid);
+    throw err;
+  }
 
   const now = d.now();
   const lane: Lane = {
@@ -53,7 +132,10 @@ export async function startLane(
     paneId: ref.id,
     tabId: ref.container ?? "",
     brief: briefPath,
-    cwd,
+    cwd: sessionCwd,
+    ...(pickedModel.model ? { model: pickedModel.model } : {}),
+    ...(machine !== undefined ? { machine } : {}),
+    ...(proxy ? { vaultProxyPid: proxy.pid } : {}),
     status: "working",
     createdAt: now,
     lastActivityAt: now,
@@ -61,7 +143,8 @@ export async function startLane(
     log: [{ at: now, kind: "start", text: briefFile }],
   };
   d.store.saveLane(lane);
-  await tellLead(d, `[START ${key}] lane opened in ${refText(ref)}`, key);
+  const machineNote = machine !== undefined ? ` machine=${machine}` : "";
+  await tellLead(d, `[START ${key}] lane opened in ${refText(ref)}${machineNote}`, key);
   const open = d.store.lanes().filter((l) => l.status === "working" || l.status === "waiting").length;
   d.usage.record({ name: "dori.lane_started", open_lanes: Math.min(open, 1000) });
   return lane;
@@ -149,6 +232,7 @@ export async function done(d: Deps, key: string): Promise<void> {
   if (st === "working" || st === "blocked" || st === "error")
     throw new Refusal(`lane ${key} pane is ${st}; let it finish first`);
   if (st !== "gone") await rt.close(lane.sessionRef);
+  stopLaneVaultProxy(lane.vaultProxyPid);
   lane.status = "done";
   lane.log.push({ at: d.now(), kind: "done", text: "closed by lead" });
   d.store.saveLane(lane);

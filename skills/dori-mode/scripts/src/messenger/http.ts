@@ -5,6 +5,8 @@ export type HttpRequest = {
   readonly url: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string | FormData | Uint8Array<ArrayBuffer>;
+  readonly timeoutMs?: number;
+  readonly maxBytes?: number;
 };
 export type HttpResponse = {
   readonly status: number;
@@ -13,13 +15,45 @@ export type HttpResponse = {
 };
 export type Http = (req: HttpRequest) => Promise<HttpResponse>;
 
+const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error(`response exceeded ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 export const fetchHttp: Http = async (req) => {
-  const res = await fetch(req.url, { method: req.method, headers: req.headers, body: req.body });
+  const res = await fetch(req.url, {
+    method: req.method,
+    headers: req.headers,
+    body: req.body,
+    signal: AbortSignal.timeout(req.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS),
+  });
   const headers: Record<string, string> = {};
   res.headers.forEach((v, k) => {
     headers[k.toLowerCase()] = v;
   });
-  return { status: res.status, headers, body: await res.text() };
+  const body = req.maxBytes === undefined ? await res.text() : await readBoundedText(res, req.maxBytes);
+  return { status: res.status, headers, body };
 };
 
 export class MessengerError extends Error {

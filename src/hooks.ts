@@ -10,15 +10,18 @@ export type Hooks = {
   readonly onReport?: ArgvTemplate;
   readonly onLost?: ArgvTemplate;
   readonly reviewCommand?: ArgvTemplate;
+  readonly memoryWatcher?: ArgvTemplate;
 };
 
 export type HookName = keyof Hooks;
-export type HookVars = Partial<Record<"key" | "text" | "evidence" | "pr" | "repo" | "number" | "sha", string>>;
+export type HookVars = Partial<
+  Record<"key" | "text" | "evidence" | "pr" | "repo" | "number" | "sha" | "notes" | "context", string>
+>;
 
 /** `$DORI_HOME/config.json` is present but its `hooks` value is not the documented shape. */
 export class ConfigError extends Error {}
 
-const NAMES: readonly HookName[] = ["onReady", "onReport", "onLost", "reviewCommand"];
+const NAMES: readonly HookName[] = ["onReady", "onReport", "onLost", "reviewCommand", "memoryWatcher"];
 
 function template(name: string, value: unknown): ArgvTemplate {
   if (!Array.isArray(value) || value.length === 0)
@@ -56,10 +59,13 @@ export function loadHooks(root: string): Hooks {
   return hooks;
 }
 
-/** Substitutes `{key}`, `{text}`, `{evidence}`, `{pr}`, `{repo}`, `{number}`, `{sha}` inside each element. */
+/** Substitutes documented `{var}` placeholders (including `{notes}`, `{context}`) inside each argv element. */
 export function substitute(argv: ArgvTemplate, vars: HookVars): string[] {
   return argv.map((element) =>
-    element.replace(/\{(key|text|evidence|pr|repo|number|sha)\}/g, (whole, k: keyof HookVars) => vars[k] ?? whole),
+    element.replace(
+      /\{(key|text|evidence|pr|repo|number|sha|notes|context)\}/g,
+      (whole, k: keyof HookVars) => vars[k] ?? whole,
+    ),
   );
 }
 
@@ -97,7 +103,11 @@ const firstLine = (s: string): string => s.trim().split("\n")[0] ?? "";
  * Runs a lifecycle hook fire-and-forget: the caller never waits for it and it never throws. A bad config, a spawn
  * error or a non-zero exit writes one stderr line. The returned promise is only for callers that want to await it.
  */
-export function runHook(d: Deps, name: Exclude<HookName, "reviewCommand">, vars: HookVars): Promise<void> {
+export function runHook(
+  d: Deps,
+  name: Exclude<HookName, "reviewCommand" | "memoryWatcher">,
+  vars: HookVars,
+): Promise<void> {
   const hook: Running = { name };
   const fail = (why: string) => {
     if (hook.killed) return;

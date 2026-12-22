@@ -10,18 +10,34 @@ import type { QueuedMessage } from "./store-types.ts";
 // entries an older writer still appends to the old file are merged into it by the next flush.
 
 const HC_PREFIX = "hc--";
+const OMO_PREFIX = "omo-host--";
 const SUFFIX = ".jsonl";
 
+function hcFileName(id: string): string {
+  const slash = id.indexOf("/");
+  return slash < 0 ? `${HC_PREFIX}${id}` : `${HC_PREFIX}${id.slice(slash + 1)}@${id.slice(0, slash)}`;
+}
+
 export function inboxFile(root: string, ref: SessionRef): string {
-  const name = ref.runtime === "herdr" ? ref.id.replaceAll(":", "_") : `${HC_PREFIX}${ref.id}`;
+  const name =
+    ref.runtime === "herdr"
+      ? ref.id.replaceAll(":", "_")
+      : ref.runtime === "omo-host"
+        ? `${OMO_PREFIX}${ref.id}`
+        : hcFileName(ref.id);
   return join(root, "inbox", `${name}${SUFFIX}`);
 }
 
-function refOfFile(name: string): SessionRef {
+export function refOfFile(name: string): SessionRef {
   const stem = name.slice(0, -SUFFIX.length);
-  return stem.startsWith(HC_PREFIX)
-    ? { runtime: "hc", id: stem.slice(HC_PREFIX.length) }
-    : { runtime: "herdr", id: stem.replaceAll("_", ":") };
+  if (stem.startsWith(OMO_PREFIX)) return { runtime: "omo-host", id: stem.slice(OMO_PREFIX.length) };
+  if (stem.startsWith(HC_PREFIX)) {
+    const rest = stem.slice(HC_PREFIX.length);
+    const at = rest.indexOf("@");
+    const id = at < 0 ? rest : `${rest.slice(at + 1)}/${rest.slice(0, at)}`;
+    return { runtime: "hc", id };
+  }
+  return { runtime: "herdr", id: stem.replaceAll("_", ":") };
 }
 
 /** Every session that has an inbox file, empty or not. */

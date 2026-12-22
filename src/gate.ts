@@ -4,15 +4,23 @@ import { join } from "node:path";
 import { prompt, type Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { loadHooks, substitute } from "./hooks.ts";
+import { runWithModelFallback } from "./model-dispatch.ts";
 import { REVIEWER_TOOLS, reviewSandbox } from "./review-sandbox.ts";
 import { scanVerdicts } from "./verdict.ts";
 import type { MergeOutcome } from "./telemetry.ts";
 
 export type PrRef = { repo: string; number: number; id: string };
 
+const REPO_SEG = /^(?!-)(?!\.{1,2}$)[\w.-]+$/;
+
+export function isRepoName(repo: string): boolean {
+  const parts = repo.split("/");
+  return parts.length === 2 && parts.every((p) => REPO_SEG.test(p));
+}
+
 export function parsePr(s: string): PrRef {
-  const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(s);
-  if (!m) throw new Refusal(`PR must look like owner/repo#123, got ${s}`);
+  const m = /^([^#\s]+)#(\d+)$/.exec(s);
+  if (!m || !isRepoName(m[1]!)) throw new Refusal(`PR must look like owner/repo#123, got ${s}`);
   return { repo: m[1]!, number: Number(m[2]), id: s };
 }
 
@@ -46,11 +54,24 @@ export async function review(
     const vars = { pr: pr.id, repo: pr.repo, number: String(pr.number), sha };
     const text = prompt("review.md", vars);
     // The built-in reviewer reads its own throwaway checkout with read-only tools; a hook is the operator's own command.
-    if (!hook) sandbox = await reviewSandbox(d, pr.repo, pr.number, sha);
-    const [cmd, ...argv] = hook
-      ? substitute(hook, { ...vars, text })
-      : [d.agentCmd, "-p", "--no-session", "--tools", REVIEWER_TOOLS, ...(model ? ["--model", model] : []), text];
-    const res = await d.exec(cmd ?? d.agentCmd, argv, sandbox ? { cwd: sandbox } : undefined);
+    let res: { readonly code: number; readonly stdout: string; readonly stderr: string };
+    let usedModel: string | undefined;
+    if (hook) {
+      const [cmd, ...argv] = substitute(hook, { ...vars, text });
+      res = await d.exec(cmd ?? d.agentCmd, argv);
+    } else {
+      sandbox = await reviewSandbox(d, pr.repo, pr.number, sha);
+      const execOpts = sandbox ? { cwd: sandbox } : undefined;
+      const run = await runWithModelFallback(d, { ...(model ? { explicit: model } : {}), profile: "deep" }, (picked) =>
+        d.exec(
+          d.agentCmd,
+          ["-p", "--no-session", "--tools", REVIEWER_TOOLS, ...(picked.model ? ["--model", picked.model] : []), text],
+          execOpts,
+        ),
+      );
+      res = run.result;
+      usedModel = run.model;
+    }
     const scan = scanVerdicts(res.stdout);
     if (res.code !== 0 || scan.kind !== "verdict") {
       const name = `${pr.id.replaceAll("/", "__").replace("#", "_")}@${sha}-${randomUUID()}.noverdict.txt`;
@@ -69,7 +90,7 @@ export async function review(
       pr: pr.id,
       sha,
       verdict,
-      model: hook ? "hook" : (model ?? "default"),
+      model: hook ? "hook" : (usedModel ?? model ?? "default"),
       at: d.now(),
       summary: res.stdout.trim().slice(-4000),
     });
@@ -113,13 +134,16 @@ async function gateRefusal(d: Deps, pr: PrRef, sha: string): Promise<[MergeOutco
   const receipt = d.store.receipt(pr.id, sha);
   if (!receipt) return ["no_receipt", `no review receipt at head ${sha.slice(0, 12)} (run: dori review ${pr.id})`];
   if (receipt.verdict !== "CLEAR") return ["review_block", `review at ${sha.slice(0, 12)} is ${receipt.verdict}`];
-  const checksRes = await d.exec("gh", ["pr", "checks", String(pr.number), "--repo", pr.repo, "--json", "name,bucket"]);
+  const [checksRes, workflow] = await Promise.all([
+    d.exec("gh", ["pr", "checks", String(pr.number), "--repo", pr.repo, "--json", "name,bucket"]),
+    workflowRefusal(d, pr, sha),
+  ]);
   const checks: Check[] = checksRes.stdout.trim().startsWith("[") ? JSON.parse(checksRes.stdout) : [];
   if (checks.length === 0) return ["no_checks", "no checks reported: an empty check list is never green"];
   const bad = checks.filter((c) => c.bucket !== "pass" && c.bucket !== "skipping");
   if (bad.length > 0) return ["checks_red", `checks not green: ${bad.map((c) => `${c.name}=${c.bucket}`).join(", ")}`];
   if (!checks.some((c) => c.bucket === "pass")) return ["checks_all_skipped", "every check was skipped"];
-  return workflowRefusal(d, pr, sha);
+  return workflow;
 }
 
 type WorkflowRun = {

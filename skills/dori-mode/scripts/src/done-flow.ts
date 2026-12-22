@@ -66,9 +66,15 @@ export const discoverWorktrees = async (
   lane: Lane,
   run: Runner,
   extraRoots: readonly string[] = [],
+  siblingKeys: readonly string[] = [],
 ): Promise<string[]> => {
   const found = new Set<string>(lane.worktrees ?? []);
-  const ours = (name: string) => name === lane.key || name.startsWith(`${lane.key}-`);
+  const claimedBySibling = (name: string) =>
+    siblingKeys.some(
+      (other) =>
+        other !== lane.key && other.length > lane.key.length && (name === other || name.startsWith(`${other}-`)),
+    );
+  const ours = (name: string) => name === lane.key || (name.startsWith(`${lane.key}-`) && !claimedBySibling(name));
   for (const root of new Set([lane.cwd ?? "", ...extraRoots].filter(Boolean))) {
     const r = await run(["git", "-C", root, "worktree", "list", "--porcelain"]);
     if (r.code !== 0) continue;
@@ -93,7 +99,8 @@ export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]
   // returns worktrees named after the lane key — so that lane used to be checked nowhere and its
   // uncommitted changes passed the close. When the lane does have its own worktree its work is
   // there, and cwd holds the human's checkout, which the lane must not be blocked on.
-  const owned = await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd]);
+  const siblings = (await deps.registry.list()).map((l) => l.key);
+  const owned = await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd], siblings);
   const roots = owned.length ? owned : [lane.cwd ?? deps.config.defaultCwd];
   for (const wt of roots) {
     if (!exists(wt)) continue;
@@ -146,7 +153,8 @@ export const closeLane = async (
     if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
   }
   const root = lane.cwd ?? deps.config.defaultCwd;
-  for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd])).filter(exists)) {
+  const siblings = (await deps.registry.list()).map((l) => l.key);
+  for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd], siblings)).filter(exists)) {
     const r = await deps.run(["git", "-C", root, "worktree", "remove", wt]);
     cleanup.push(r.code === 0 ? `worktree ${wt} removed` : `worktree ${wt} kept: ${r.err.slice(0, 120)}`);
   }

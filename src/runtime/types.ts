@@ -55,6 +55,8 @@ export type CreateSpec = {
   readonly near?: SessionRef;
   /** The agent's model, for runtimes in AGENT_SESSION_KINDS; a terminal runtime gets it in the start command instead. */
   readonly model?: string;
+  /** Optional remote hc machine name (`--on <machine>`). Ignored for local or non-hc runtimes. */
+  readonly machine?: string;
 };
 export type DeliverWhen = "idle" | "working" | "any";
 /** `when`: the status the text may be typed under (hc: --if idle / --if working / none for "any"; "any" still never types into an `unknown` or `shell` session). `force`: type into a blocked agent (hc --force; herdr: no-op). */
@@ -96,10 +98,10 @@ export interface SessionRuntime {
 /** Id shape of a bare ref: only a herdr pane `w<ws>:p<pane>` may appear without its prefix. */
 const BARE_HERDR = /^w[0-9A-Za-z]+:p[0-9A-Za-z]+$/;
 /**
- * Id shape after each prefix: a herdr pane, or a local hc terminal address. hc numbers terminals in base 36 (`t7`,
- * `t1b`, `t2h`). Another machine's `<machine>/<address>` is not a ref: the id names the session's inbox file.
+ * Id shape after each prefix: a herdr pane, or a local (`t7`, `t1b`, `t2h`) or remote (`<machine>/t7`) hc terminal
+ * address. hc numbers terminals in base 36.
  */
-const HC_ADDRESS = /^t[0-9a-z]+$/;
+const HC_ADDRESS = /^(?:(?!\.{1,2}\/)[a-z0-9][a-z0-9._-]{0,60}\/)?t[0-9a-z]+$/;
 /** An omo-host session is named by its durable session id (a UUID), never by the host's per-epoch `rpc-N` handle. */
 const DURABLE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_SHAPES: Readonly<Record<RuntimeKind, RegExp>> = { herdr: BARE_HERDR, hc: HC_ADDRESS, "omo-host": DURABLE_ID };

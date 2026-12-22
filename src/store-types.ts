@@ -18,6 +18,9 @@ export type Lane = {
   tabId: string;
   brief: string;
   cwd: string;
+  model?: string;
+  machine?: string;
+  vaultProxyPid?: number;
   status: LaneStatus;
   createdAt: number;
   lastActivityAt: number;

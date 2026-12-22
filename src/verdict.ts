@@ -13,8 +13,7 @@ const MARKER = /^\s*(?:[-+]|\*|\d+[.)]|>)\s/;
 /**
  * Two compatible shapes: the original column-zero `VERDICT: CLEAR|BLOCK` line (trailing rationale included), and a
  * whole line that is only that verdict wrapped in markdown emphasis or backticks. Indented lines, bullets, blockquotes
- * and fenced examples never count. Plain lines keep legacy last-match; plain and emphasised lines that disagree are
- * ambiguous and write no receipt.
+ * and fenced examples never count. Any conflicting verdicts (plain or emphasised) are ambiguous and write no receipt.
  */
 export function scanVerdicts(stdout: string): VerdictScan {
   const plain: Verdict[] = [];
@@ -37,12 +36,8 @@ export function scanVerdicts(stdout: string): VerdictScan {
     const e = EMPHASISED_VERDICT.exec(raw.replace(/[`*_]/g, "").trim());
     if (e && /[`*_]/.test(raw)) emphasised.push(e[1] as Verdict);
   }
-  if (plain.length === 0 && emphasised.length === 0) return { kind: "none" };
-  if (emphasised.length === 0) return { kind: "verdict", verdict: plain.at(-1)! };
-  if (plain.length === 0) {
-    const values = [...new Set(emphasised)];
-    return values.length === 1 ? { kind: "verdict", verdict: values[0]! } : { kind: "ambiguous", values };
-  }
-  const values = [...new Set([...plain, ...emphasised])];
+  const all = [...plain, ...emphasised];
+  if (all.length === 0) return { kind: "none" };
+  const values = [...new Set(all)];
   return values.length === 1 ? { kind: "verdict", verdict: values[0]! } : { kind: "ambiguous", values };
 }

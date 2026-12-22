@@ -46,7 +46,10 @@ export class Discord {
   }
 
   async edit(channelId: string, messageId: string, content: string): Promise<void> {
-    await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, { content: guardText(content) });
+    await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, {
+      content: guardText(content),
+      allowed_mentions: { parse: [] },
+    });
   }
 
   async typing(channelId: string): Promise<void> {

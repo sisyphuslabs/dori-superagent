@@ -104,11 +104,18 @@ const onlyKeys = (opts: readonly Opt[], allowed: (k: string) => boolean, kind: s
   if (bad) throw new SignalSyntaxError(`${kind}: unknown option ${bad.key}`);
 };
 
+const REPO_SEG = /^(?!-)(?!\.{1,2}$)[\w.-]+$/;
+const isRepoName = (repo: string): boolean => {
+  const parts = repo.split("/");
+  return parts.length === 2 && parts.every((p) => REPO_SEG.test(p));
+};
+
 export const parseSignal = (raw: string): Signal => {
   const s = raw.trim();
   const gh = /^(merged|closed)\s+([\w.-]+\/[\w.-]+)(?:#|\/(?:pull|issues)\/)(\d+)\s*$/i.exec(s);
-  if (gh?.[1] && gh[2] && gh[3]) return { kind: gh[1].toLowerCase() as "merged" | "closed", repo: gh[2], n: gh[3] };
-  const pub = /^published\s+(\S+)@(\S+)\s*$/i.exec(s);
+  if (gh?.[1] && gh[2] && gh[3] && isRepoName(gh[2]))
+    return { kind: gh[1].toLowerCase() as "merged" | "closed", repo: gh[2], n: gh[3] };
+  const pub = /^published\s+((?:@[^/\s]+\/)?[^-\s@]\S*)@([^-\s]\S*)\s*$/i.exec(s);
   if (pub?.[1] && pub[2]) return { kind: "published", pkg: pub[1], version: pub[2] };
   const head = /^(command|file|url)\s+/i.exec(s);
   if (!head?.[1]) throw new SignalSyntaxError(UNREADABLE);

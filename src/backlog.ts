@@ -1,6 +1,7 @@
 import { appendFileSync, copyFileSync, existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { isRepoName } from "./gate.ts";
 import { KEY_RE, reservedKey, type Deps } from "./harness.ts";
 import { placementProblem } from "./placement.ts";
 import { Refusal } from "./refusal.ts";
@@ -110,7 +111,7 @@ export async function backlogImport(
   label = "dori",
   cwd?: string,
 ): Promise<{ added: string[]; needsPlacement: string[]; capped: boolean }> {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Refusal(`repo must look like owner/repo, got ${repo}`);
+  if (!isRepoName(repo)) throw new Refusal(`repo must look like owner/repo, got ${repo}`);
   const r = await d.exec("gh", [
     "issue",
     "list",
