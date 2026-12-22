@@ -4,7 +4,8 @@ import { fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { checkPausedLane } from "./pause.ts";
 import { runtimesOf } from "./run.ts";
-import { closedMeanwhile, readScreen, sendVerified } from "./sessions.ts";
+import { closedMeanwhile, readScreen } from "./sessions.ts";
+import { nudge } from "./nudge.ts";
 import { type Lane, sessionOf, statusOf } from "./registry.ts";
 import { type Progress, ReportError, reportLine, Reports } from "./reports.ts";
 import { Supervision, type SupervisionResult } from "./supervision.ts";
@@ -189,15 +190,11 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
     const silentMin = Math.round((now - heard) / 60_000);
     let current = latest;
     if (running && silentMin >= deps.config.nudgeAfterMin && (current.lastNudgeAt ?? 0) < heard) {
-      const delivery = await sendVerified(
-        runtimesOf(deps),
-        deps.clock,
-        ref,
-        `[LEAD] your work thread has had no update for ${silentMin} min. Post a 1-2 sentence progress line (done since last, next) and keep its status true.`,
-      );
-      current = { ...current, lastNudgeAt: now };
-      await deps.registry.write(current);
-      acts.push({ kind: "nudged", lane: lane.key, detail: `${silentMin} min silent, delivery ${delivery}` });
+      const result = await nudge(deps, current, ref, silentMin, now);
+      if (!result) return;
+      acts.push({ kind: "nudged", lane: lane.key, detail: `${silentMin} min silent, delivery ${result.delivery}` });
+      if (!result.lane) return;
+      current = result.lane;
     }
     const hook = deps.config.hooks.threadReply;
     // The post waits for the thread to be quiet, not the lane: a report resets the nudge clock only, so a lane that

@@ -30,36 +30,38 @@ const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => ({
 
 const windowMs = (deps: FlowDeps): number => deps.config.closeAfterMin * 60_000;
 
+const notice = async (deps: FlowDeps, lane: Lane, action: "claim" | "objection", text: string): Promise<string> => {
+  const ref = sessionOf(lane);
+  if (!ref) return "";
+  const delivery = await sendVerified(runtimesOf(deps), deps.clock, ref, text);
+  return delivery === "delivered" ? "" : `\nLANE_NOTICE ${lane.key} ${action} ${delivery}`;
+};
+
 export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
   const at = iso(deps.clock);
   await deps.registry.write(
     withStatus(lane, "done-claimed", evidence, at, { claim: { at, evidence, emitted: false } }),
   );
-  const ref = sessionOf(lane);
-  if (ref) {
-    const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
-    await sendVerified(
-      runtimesOf(deps),
-      deps.clock,
-      ref,
-      `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically at ${closesAt}Z (${deps.config.closeAfterMin} minutes) unless the lead objects with reasons. Stay idle until then; an objection arrives here as [LEAD] not done.`,
-    );
-  }
-  return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
+  const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
+  const result = await notice(
+    deps,
+    lane,
+    "claim",
+    `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically at ${closesAt}Z (${deps.config.closeAfterMin} minutes) unless the lead objects with reasons. Stay idle until then; an objection arrives here as [LEAD] not done.`,
+  );
+  return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}${result}`;
 };
 
 export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly string[]): Promise<string> => {
   const at = iso(deps.clock);
   await deps.registry.write(withStatus(lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } }));
-  const ref = sessionOf(lane);
-  if (ref)
-    await sendVerified(
-      runtimesOf(deps),
-      deps.clock,
-      ref,
-      `[LEAD] not done: ${reasons.join("; ")}; keep working, claim again when fixed`,
-    );
-  return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
+  const result = await notice(
+    deps,
+    lane,
+    "objection",
+    `[LEAD] not done: ${reasons.join("; ")}; keep working, claim again when fixed`,
+  );
+  return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}${result}`;
 };
 
 export const discoverWorktrees = async (
