@@ -36,6 +36,8 @@ export type World = {
   /** hc terminals by address, for lanes on the hc runtime. */
   terminals: Record<string, HcTerm>;
   calls: string[][];
+  /** Runs before each command is answered, so a test can land another actor's write mid-flow (a race). */
+  onRun?: (argv: readonly string[]) => void | Promise<void>;
 };
 
 export const WT = "/repo/.wt/demo-lane";
@@ -56,6 +58,7 @@ export const fakeRunner =
   (w: World): Runner =>
   async (argv) => {
     w.calls.push([...argv]);
+    await w.onRun?.(argv);
     const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
     const [cmd, a1, a2] = argv;
     if (cmd === "herdr" && a1 === "pane" && a2 === "read") {
