@@ -11,6 +11,7 @@ import { defaultDeps, ROLES, type Deps } from "./harness.ts";
 import { ConfigError, hooksSettled } from "./hooks.ts";
 import { send, type SendResult } from "./inbox.ts";
 import { dropQueued, inboxList, releaseHeld, sendToShell } from "./inbox-held.ts";
+import { bindLead } from "./lead-thread.ts";
 import { Refusal } from "./refusal.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
@@ -74,6 +75,11 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
         throw new Refusal(`${given} is not a session ref (w1:p3, herdr:w1:p3 or hc:t7)`);
       if (ref === undefined) throw new Refusal(`missing session ref (not inside herdr or hc?)\n\n${USAGE}`);
       d.store.setRole(role, ref);
+      if (role === "lead" && given === undefined) {
+        await bindLead(d, process.env);
+        if (!process.env["PI_SESSION_ID"] && ref.runtime !== "omo-host")
+          console.error("dori: role only; ask the OmO lead agent to run dori role lead with its shell tool");
+      }
       console.log(`ROLE ${role}=${refText(ref)}`);
       return 0;
     }
@@ -82,6 +88,7 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       const workspace = one(a, "workspace");
       const brief = need(one(a, "brief"), "--brief");
       requirePlacement(brief);
+      await bindLead(d, process.env);
       const lane = await startLane(d, need(x, "lane key"), brief, {
         ...(cwd !== undefined ? { cwd } : {}),
         ...(workspace !== undefined ? { group: workspace } : {}),
