@@ -9,6 +9,7 @@ import {
   inboxRefs,
   mergeForwarded,
   readQueue,
+  writeInboxes,
   writeQueue,
 } from "./inbox-files.ts";
 import { takeInboxLock, takeLock } from "./inbox-lock.ts";
@@ -103,15 +104,15 @@ export class Store {
 
   /** Appends to the inbox of the session `ref` was forwarded to, if it was. */
   enqueue(ref: SessionRef, msg: QueuedMessage): void {
-    appendQueue(this.inboxPath(this.forwardOf(ref) ?? ref), msg);
+    writeInboxes(this.root, () => appendQueue(this.inboxPath(this.forwardOf(ref) ?? ref), msg));
   }
 
   queued(ref: SessionRef): QueuedMessage[] {
     return readQueue(this.inboxPath(ref));
   }
 
-  saveInbox(ref: SessionRef, msgs: readonly QueuedMessage[]): void {
-    writeQueue(this.inboxPath(ref), msgs);
+  saveInbox(ref: SessionRef, msgs: readonly QueuedMessage[], before?: readonly QueuedMessage[]): void {
+    writeInboxes(this.root, () => writeQueue(this.inboxPath(ref), msgs, before));
   }
 
   /** The session this one's inbox was forwarded to by a migration (its `.forward` marker), or undefined. */
@@ -126,7 +127,7 @@ export class Store {
 
   /** Merges old inboxes forwarded into `ref` into its inbox; call it under ref's inbox lock. */
   mergeForwarded(ref: SessionRef): void {
-    mergeForwarded(this.root, ref);
+    writeInboxes(this.root, () => mergeForwarded(this.root, ref));
   }
 
   /**

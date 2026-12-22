@@ -1,5 +1,5 @@
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { appendQueue, readQueue } from "./inbox-files.ts";
+import { appendQueue, mergeForwarded, readQueue, writeInboxes } from "./inbox-files.ts";
 import type { Deps } from "./harness.ts";
 import type { MigrateOpts } from "./migrate-capture.ts";
 import { refText } from "./refs.ts";
@@ -27,7 +27,7 @@ async function underLocks(d: Deps, refs: readonly SessionRef[], opts: MigrateOpt
     }
     try {
       if (held.length === refs.length) {
-        body();
+        writeInboxes(d.store.root, body);
         return;
       }
     } finally {
@@ -73,7 +73,7 @@ export async function moveInbox(d: Deps, from: SessionRef, to: SessionRef, opts:
 export async function drainForward(d: Deps, from: SessionRef, to: SessionRef, opts: MigrateOpts): Promise<void> {
   const old = d.store.inboxPath(from);
   await underLocks(d, [to], opts, () => {
-    d.store.mergeForwarded(to);
+    mergeForwarded(d.store.root, to);
     rmSync(`${old}.forward`, { force: true });
   });
 }
