@@ -116,9 +116,10 @@ export const opsCommands: Readonly<Record<string, Command>> = {
   "verify-pr": verifyPrCommand,
   watch: async ({ deps }) => {
     console.log("LANE_WATCH_READY");
+    const stuck = new Set<string>();
+    const warn = (e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`];
     for (;;) {
-      for (const line of await watchTick(deps).catch((e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`]))
-        console.log(line);
+      for (const line of await watchTick(deps, stuck).catch(warn)) console.log(line);
       await Bun.sleep(30_000);
     }
   },
