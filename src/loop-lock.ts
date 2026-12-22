@@ -1,17 +1,9 @@
 import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { Deps } from "./harness.ts";
+import { pidAlive } from "./pid-alive.ts";
 
 type LockBody = { pid: number; at: number; nonce: string };
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 function readLock(path: string): LockBody | "missing" | "corrupt" {
   let text: string;
@@ -51,7 +43,7 @@ export function acquire(d: Deps, path: string = d.store.lockPath("loop")): { non
       }
       const seen = readLock(path);
       if (seen === "missing") continue;
-      if (seen !== "corrupt" && alive(seen.pid)) return { holder: `locked by pid ${seen.pid}` };
+      if (seen !== "corrupt" && pidAlive(seen.pid)) return { holder: `locked by pid ${seen.pid}` };
       const aside = `${path}.stale.${nonce}`;
       try {
         renameSync(path, aside);

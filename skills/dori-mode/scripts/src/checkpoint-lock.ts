@@ -30,11 +30,5 @@ export const ownerOf = (raw: string | null): LockOwner | null => {
     return null; // a writer stopped between creating the lock and writing its record
   }
 };
-export const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
+
+export { pidAlive as alive } from "../../../../src/pid-alive.ts";
