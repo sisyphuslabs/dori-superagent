@@ -174,7 +174,7 @@ export class FakeHc {
       return fail("status_mismatch", `${id} is ${t.status?.state ?? "unreported"}`);
     const text = args[args.length - 1] ?? "";
     this.sent.push({ id, text });
-    t.turn += 1;
+    // hc answers the turn the text went in at; its counter goes up only when the status leaves `working`.
     return ok({ status: t.status?.state ?? null, turn: t.turn, started: k.started === undefined ? true : k.started });
   }
 

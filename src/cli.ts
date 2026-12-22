@@ -11,6 +11,7 @@ import { defaultDeps, ROLES, type Deps } from "./harness.ts";
 import { ConfigError, hooksSettled } from "./hooks.ts";
 import { send, type SendResult } from "./inbox.ts";
 import { dropQueued, inboxList, releaseHeld, sendToShell } from "./inbox-held.ts";
+import { interruptTurnFrom } from "./inbox-turn.ts";
 import { Refusal } from "./refusal.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
@@ -27,6 +28,7 @@ const COMMANDS = new Set([
   "ready",
   "send",
   "inbox",
+  "interrupt",
   "duty",
   "review",
   "merge",
@@ -104,9 +106,16 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
     case "send": {
       const target = need(x, "target");
       const deliver = one(a, "to-shell") === "true" ? sendToShell : send;
-      const sent = await deliver(d, target, await textOf(a), one(a, "from") ?? process.env["DORI_LANE"] ?? "cli");
+      const from = one(a, "from") ?? process.env["DORI_LANE"] ?? "cli";
+      const sent = await deliver(d, target, await textOf(a), from, one(a, "id"));
       if (sent === "DELIVERED") console.log(`DELIVERED ${target}`);
       return deliveryOutcome(sent, target);
+    }
+    case "interrupt": {
+      const id = need(one(a, "if-turn-from"), "--if-turn-from");
+      const r = await interruptTurnFrom(d, need(x, "target"), id);
+      console.log(`${r.result} ${r.paneId} ${id}: ${r.why}`);
+      return 0;
     }
     case "inbox": {
       const target = need(a.pos[2], "target");
