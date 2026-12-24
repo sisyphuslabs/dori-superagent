@@ -180,7 +180,7 @@ Un workflow `pull_request` di una PR da fork può restare in attesa dell'approva
 
 ### Hook per i tuoi strumenti
 
-`$DORI_HOME/config.json` può indicare template di argv sotto `hooks`: `onReady`, `onReport` e `onLost` girano in background quando avvengono quegli eventi (con `{key}`, `{text}` e `{evidence}` compilati argomento per argomento), e `reviewCommand` sostituisce il reviewer integrato purché stampi la stessa riga a colonna zero `VERDICT: CLEAR` o `VERDICT: BLOCK` (motivo dopo il valore ammesso) o la riga intera enfatizzata. `DORI_PROMPTS_DIR` indica all'harness le tue copie dei prompt.
+`$DORI_HOME/config.json` può indicare template di argv sotto `hooks`: `onReady`, `onReport` e `onLost` girano in background quando avvengono quegli eventi (con `{key}`, `{text}` e `{evidence}` compilati argomento per argomento), e `reviewCommand` sostituisce il reviewer integrato purché stampi la stessa riga a colonna zero `VERDICT: CLEAR` o `VERDICT: BLOCK` (motivo dopo il valore ammesso) o la riga intera enfatizzata. Con `startCommand` e `statusCommand` il ciclo orario [avvia gli elementi del backlog tramite il tuo launcher](docs/runtime.md#starting-backlog-items-through-your-own-launcher). `DORI_PROMPTS_DIR` indica all'harness le tue copie dei prompt.
 
 ## Dori mode in dettaglio
 
