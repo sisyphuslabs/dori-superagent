@@ -145,12 +145,26 @@ The two loops are plain processes with no inbox and no agent, so they skip steps
     "onReady": ["notify-send", "READY {key}", "{text} {evidence}"],
     "onReport": ["logger", "-t", "dori", "{key}: {text}"],
     "onLost": ["logger", "-t", "dori", "LOST {key}: {text}"],
-    "reviewCommand": ["my-reviewer", "--pr", "{pr}", "--sha", "{sha}"]
+    "reviewCommand": ["my-reviewer", "--pr", "{pr}", "--sha", "{sha}"],
+    "startCommand": ["my-launcher", "start", "{key}", "{brief}", "{cwd}"],
+    "statusCommand": ["my-launcher", "status"]
   }
 }
 ```
 
 `onReady` runs on `dori ready`, `onReport` on `dori report`, and `onLost` when the duty loop finds a lane whose session vanished. `{key}`, `{text}` and `{evidence}` are replaced inside each element. Hooks run in the background, and a failing hook is one stderr line; it never fails the command. `reviewCommand` replaces the built-in reviewer in `dori review`, gets `{pr}`, `{repo}`, `{number}`, `{sha}` and `{text}` (the rendered review prompt), and must print `VERDICT: CLEAR` or `VERDICT: BLOCK` as a column-zero line of its own (a trailing reason is allowed), or that exact line wrapped in markdown emphasis or backticks. Indented lines, bullet or list markers, blockquotes and fenced examples never count, and a plain and an emphasised verdict that disagree write no receipt. `DORI_PROMPTS_DIR` points Dori at another directory of prompt files in place of the repo's `prompts/`.
+
+### Starting backlog items through your own launcher
+
+With `startCommand` and `statusCommand` set, the [hourly loop](hourly-loop.md) hands each waiting item to your launcher instead of opening a lane. Both are off by default, and `startCommand` without `statusCommand` starts nothing.
+
+- `startCommand` gets `{key}` (the item id), `{brief}` (the path of its brief) and `{cwd}`. It must start the job and return: a background job that keeps the command's stdout or stderr open keeps the loop waiting, so redirect its output. The brief is the item's own, without the lane footer.
+- `statusCommand` runs once per loop run and must print one JSON object naming every job by key: `{"running": ["fix-login"], "done": ["old-job"]}`. List every running job, also one the loop did not start, because the lane limit counts them all. Keep a finished job under `done` until the loop has seen it, and take its key out of `done` when it is started again.
+- Each command has 60 seconds; then it is killed and counts as no answer.
+
+The loop starts an item at most once by itself. It records the start before it runs `startCommand`, so a failed, lost or late answer leaves the item running, and the lead is told. When `statusCommand` fails, hangs or prints anything else, every job counts as maybe running: nothing starts in that run, and the lead is told. When a valid answer names a started job in neither list, the item becomes a `[DECIDE <id>]` question, and only `dori backlog decide` lets it start again. A waiting item that is already listed as running is taken over, not started.
+
+To go back to lanes, remove `startCommand` first and `statusCommand` once the outside jobs are done. `dori backlog drop <id>` makes the loop forget an outside job; it does not stop it.
 
 ## Lanes in omo's shared host (`omo-host`)
 
