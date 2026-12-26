@@ -1,4 +1,5 @@
 import { configPath } from "./config.ts";
+import { wakeProblems } from "./followups.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { shellQuote } from "./launch-footer.ts";
 import type { SessionInfo } from "../../../../src/runtime/types.ts";
@@ -175,6 +176,14 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
   } catch {
     failed = true;
     lines.push(`WORKLOG unreadable ${shellQuote(deps.worklog.path)}`);
+  }
+  try {
+    const problems = wakeProblems(deps.config.stateDir, deps.clock);
+    lines.push(...problems);
+    if (problems.length) failed = true;
+  } catch {
+    failed = true;
+    lines.push("LANE_FOLLOWUP unreadable");
   }
   const { manifests, errors } = readMonitorManifests(deps.config.sessionsDir, deps.monitorDirs);
   for (const path of errors) {

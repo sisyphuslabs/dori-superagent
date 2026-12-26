@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 /** dori send, presence, inbound and transcribe: the messengers. */
-import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
+import { type Cli, type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
+import { followup } from "./cli-followup.ts";
 import { deliver } from "./cli-memory.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
@@ -21,13 +22,13 @@ export const messengerErrors = [MessengerError, UnsafeMessageError, Transcriptio
 
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
 
-const send: Command = async (cli) => {
+const send = async (cli: Cli, submit = deliver, http = fetchHttp) => {
   const { key, need, opt, values, config } = cli;
   if (values["draft"] !== undefined && values["edit"] !== undefined) die("draft publication requires a new message");
   const platform = key ?? die("send needs slack, telegram or discord");
   const to = need("to");
   const text = need("text");
-  const token = (name: string) => process.env[name] ?? die(`${name} is not set`);
+  const token = (name: string) => process.env[name]?.trim() || die(`${name} is not set`);
   // An empty --thread or --edit ("$UNSET") would post a new top-level message instead of replying or editing.
   const present = (flag: string): string | undefined =>
     values[flag] === undefined ? undefined : opt(flag) || die(`--${flag} is empty: leave it out to post a new message`);
@@ -35,14 +36,14 @@ const send: Command = async (cli) => {
     const ts = present("edit");
     const threadTs = present("thread");
     const slack = new Slack(
-      fetchHttp,
+      http,
       realClock,
       slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN)),
       undefined,
       new ThreadLedger(`${config.stateDir}/slack-threads.json`),
     );
     if (ts !== undefined) await slack.edit(to, ts, text);
-    else await deliver(cli, async () => (await slack.post(to, text, threadTs)).ts);
+    else await submit(cli, async () => (await slack.post(to, text, threadTs)).ts);
   } else if (platform === "telegram") {
     // Number("telegram:-1001/42") is NaN, and the Telegram target drops a falsy threadId, so a bad --thread
     // would post to the group's General topic. A flag given empty (--thread "$UNSET") is refused too: no topic
@@ -57,15 +58,15 @@ const send: Command = async (cli) => {
     const threadId = id("thread", "topic");
     const target = { chatId: to, ...(threadId !== undefined ? { threadId } : {}) };
     const messageId = id("edit", "message");
-    const tg = new Telegram(fetchHttp, realClock, token("DORI_TELEGRAM_TOKEN"));
+    const tg = new Telegram(http, realClock, token("DORI_TELEGRAM_TOKEN"));
     if (messageId !== undefined) await tg.edit(target, messageId, text);
-    else await deliver(cli, () => tg.send(target, text));
+    else await submit(cli, () => tg.send(target, text));
   } else if (platform === "discord") {
     const messageId = present("edit");
     const thread = present("thread");
-    const dc = new Discord(fetchHttp, realClock, token("DORI_DISCORD_TOKEN"));
+    const dc = new Discord(http, realClock, token("DORI_DISCORD_TOKEN"));
     if (messageId !== undefined) await dc.edit(to, messageId, text);
-    else await deliver(cli, () => dc.send(thread ?? to, text));
+    else await submit(cli, () => dc.send(thread ?? to, text));
   } else die(`unknown platform ${platform}`);
 };
 
@@ -174,6 +175,7 @@ const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
 };
 
 export const messengerCommands: Readonly<Record<string, Command>> = {
+  followup: followup(send),
   send,
   presence,
   inbound,

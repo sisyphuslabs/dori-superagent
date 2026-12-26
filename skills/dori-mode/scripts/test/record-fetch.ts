@@ -14,6 +14,6 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         ? { ok: true, result: {} }
         : { ok: true, id: "1234567", channel: "C1", ts: "123.456", result: { message_id: 99 } },
     ),
-    { status: 200 },
+    { status: Number(process.env["DORI_TEST_FETCH_STATUS"] ?? 200) },
   );
 }) as typeof fetch;
