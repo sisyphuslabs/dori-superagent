@@ -2,7 +2,7 @@ import { formatRef } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
-import { procTable, resolveSession } from "./session-id.ts";
+import { procTable, resolveSession, type SessionHit } from "./session-id.ts";
 import { listSessions, listWatched } from "./sessions.ts";
 
 export type SyncRow = {
@@ -12,7 +12,20 @@ export type SyncRow = {
   readonly session: string;
   readonly status: string;
 };
-export type SyncResult = { readonly rows: SyncRow[]; readonly drift: string[]; readonly unregistered: SyncRow[] };
+export type SyncResult = {
+  readonly rows: SyncRow[];
+  readonly drift: string[];
+  readonly unregistered: SyncRow[];
+  readonly written: number;
+};
+
+const display = (hit: SessionHit, saved?: string): string => {
+  if (hit.via === "start-time") {
+    const candidate = `${hit.id} (start-time candidate)`;
+    return saved && saved !== hit.id ? `${saved} (stored), ${candidate}` : candidate;
+  }
+  return hit.id ? `${hit.id} (${hit.via})` : (saved ?? "-");
+};
 
 export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<SyncResult> => {
   const rts = runtimesOf(deps);
@@ -22,23 +35,36 @@ export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<Sync
   const table = await procTable(deps.run);
   const rows: SyncRow[] = [];
   const drift: string[] = [];
+  const owners = new Map<string, string>();
+  let written = 0;
   const resolveDeps = { run: deps.run, sessionsDir: deps.config.sessionsDir, rts };
   for (const lane of lanes) {
     const session = lane.sessionRef ? live.get(formatRef(lane.sessionRef)) : undefined;
     if (!session) drift.push(`${lane.key}: pane ${lane.pane ?? "(none)"} is gone but the lane is ${statusOf(lane)}`);
-    const hit = session
+    const hit: SessionHit = session
       ? await resolveSession(session.ref, session.cwd ?? "", table, resolveDeps)
       : { id: "", via: "none" };
-    if (lane.session && hit.id && hit.id !== lane.session)
+    // Even one nearby file can belong to another process starting in the same directory.
+    const confirmed = hit.via === "start-time" ? "" : hit.id;
+    if (lane.session && confirmed && confirmed !== lane.session)
       drift.push(`${lane.key}: pane now runs session ${hit.id} (registry has ${lane.session})`);
     if (!lane.done) drift.push(`${lane.key}: empty Done line, so a done claim can never close it`);
-    if (write && hit.id && hit.id !== lane.session)
-      await deps.registry.write({ ...lane, session: hit.id, sessionVia: hit.via });
+    let stored = lane.session;
+    if (write && confirmed && (confirmed !== stored || lane.sessionVia === "start-time")) {
+      await deps.registry.write({ ...lane, session: confirmed, sessionVia: hit.via });
+      stored = confirmed;
+      written++;
+    }
+    if (stored) {
+      const owner = owners.get(stored);
+      if (owner) drift.push(`${owner} and ${lane.key} share stored session ${stored}`);
+      else owners.set(stored, lane.key);
+    }
     rows.push({
       key: lane.key,
       thread: lane.thread,
       pane: lane.pane ?? "-",
-      session: hit.id ? `${hit.id} (${hit.via})` : (lane.session ?? "-"),
+      session: display(hit, lane.session),
       status: statusOf(lane),
     });
   }
@@ -55,9 +81,9 @@ export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<Sync
       key: s.title ?? s.name ?? id,
       thread: "-",
       pane: id,
-      session: hit.id ? `${hit.id} (${hit.via})` : "-",
+      session: display(hit),
       status: "unregistered",
     });
   }
-  return { rows, drift, unregistered };
+  return { rows, drift, unregistered, written };
 };

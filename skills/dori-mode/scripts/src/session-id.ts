@@ -99,11 +99,11 @@ export const resolveSession = async (
         return [];
       }
     });
-  const near = list(sessionDirFor(deps.sessionsDir, cwd))
-    .flatMap((name) => {
-      const hit = sessionFileStart(name);
-      return hit && hit.at >= started - 5_000 && hit.at <= started + START_WINDOW_MS ? [hit] : [];
-    })
-    .sort((a, b) => a.at - b.at);
-  return near[0] ? { id: near[0].id, via: "start-time", pid: agent.pid } : { id: "", via: "none", pid: agent.pid };
+  const near = list(sessionDirFor(deps.sessionsDir, cwd)).flatMap((name) => {
+    const hit = sessionFileStart(name);
+    return hit && hit.at >= started - 5_000 && hit.at <= started + START_WINDOW_MS ? [hit] : [];
+  });
+  return near.length === 1 && near[0]
+    ? { id: near[0].id, via: "start-time", pid: agent.pid }
+    : { id: "", via: "none", pid: agent.pid };
 };

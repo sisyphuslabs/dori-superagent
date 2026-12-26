@@ -42,6 +42,12 @@ test("the session id is read from --session, then a child's environment, then th
     listDir,
   });
   expect(byStart).toEqual({ id: "01a11440-ee81-7f90-b2ed-dcc7d51a0adf", via: "start-time", pid: 11 });
+  const ambiguous = await resolveSession(P1, "/repo", table, {
+    run: fake({ "ps -o lstart=": "Thu Jan  1 12:00:01 2026 GMT" }),
+    sessionsDir: "/s",
+    listDir: () => [...listDir(), "2026-01-01T12-00-03-000Z_01a10000-0000-7000-8000-000000000000.jsonl"],
+  });
+  expect(ambiguous).toEqual({ id: "", via: "none", pid: 11 });
 });
 
 test("an agent run directly as the session's program is the root itself, found on hc as on herdr", async () => {
