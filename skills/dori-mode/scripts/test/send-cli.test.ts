@@ -88,3 +88,52 @@ test("send telegram refuses a --thread or --edit that is not a message id before
     state.done();
   }
 }, 120_000);
+
+test("send discord accepts a lane's discord:<channel> ref and posts to the bare channel id", async () => {
+  const state = withState();
+  try {
+    const config = join(state.dir, "config.json");
+    const log = join(state.dir, "fetch.jsonl");
+    writeFileSync(config, JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }));
+    const channel = "1581859347950993471";
+    const ref = `discord:${channel}`;
+    for (const { to, flags, suffix } of [
+      { to: ref, flags: [], suffix: "" },
+      { to: channel, flags: [], suffix: "" },
+      { to: "123", flags: ["--thread", ref], suffix: "" },
+      { to: ref, flags: ["--edit", "456"], suffix: "/456" },
+    ]) {
+      rmSync(log, { force: true });
+      const r = await run(
+        [
+          "env",
+          `DORI_CONFIG=${config}`,
+          `DORI_STATE_DIR=${state.dir}`,
+          "DORI_DISCORD_TOKEN=not-a-real-token",
+          `DORI_TEST_FETCH_LOG=${log}`,
+          process.execPath,
+          "--preload",
+          recorder,
+          cli,
+          "send",
+          "discord",
+          "--to",
+          to,
+          "--text",
+          "[done] ok",
+          ...flags,
+        ],
+        { timeoutMs: 20_000 },
+      );
+      expect(r.code).toBe(0);
+      const urls = readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => (JSON.parse(l) as { url: string }).url);
+      expect(urls).toEqual([`https://discord.com/api/v10/channels/${channel}/messages${suffix}`]);
+      if (!suffix) expect(r.out).toContain("SENT 1234567");
+    }
+  } finally {
+    state.done();
+  }
+});
