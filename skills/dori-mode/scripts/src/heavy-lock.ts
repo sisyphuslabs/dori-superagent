@@ -29,7 +29,7 @@ export const loadFlock = (platform: string = process.platform, path = LIBC[platf
 };
 
 let systemFlock: Flock | undefined;
-const defaultFlock = (): Flock => (systemFlock ??= loadFlock());
+export const defaultFlock = (): Flock => (systemFlock ??= loadFlock());
 
 // Sampling the host, counting, deciding and claiming (a takeover included) run under one flock(2) on <dir>/.lock, so
 // no two waiters decide on the same count, take the same orphaned slot, or decide on memory sampled before a long wait
@@ -39,11 +39,16 @@ export const underLock = async <T>(
   dir: string,
   section: () => T | Promise<T>,
   load: () => Flock = defaultFlock,
+  waitMs = Number.POSITIVE_INFINITY,
 ): Promise<T> => {
   const flock = load();
   const fd = openSync(join(dir, ".lock"), "a");
   try {
-    while (flock(fd, LOCK_EX | LOCK_NB) !== 0) await Bun.sleep(LOCK_POLL_MS);
+    const end = performance.now() + waitMs;
+    while (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+      if (performance.now() > end) throw new HeavyAdmissionError(`no lock on ${dir} after ${waitMs} ms`);
+      await Bun.sleep(LOCK_POLL_MS);
+    }
     try {
       return await section();
     } finally {

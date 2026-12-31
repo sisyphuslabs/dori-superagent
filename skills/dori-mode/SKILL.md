@@ -116,4 +116,5 @@ Use `dori catalog` to list commands and `dori catalog <command>` for one command
 | `dori guard` | host load, memory, disk and pane-count alerts |
 | `dori heavy <label> -- <cmd>` | run a heavy command when free memory and load allow one more (`--status` shows the current limit and why) |
 | `dori can-launch` | is there room for a new lane? exit 4 with the reasons if not |
+| `dori right` | which of two machines answers on Slack while a Dori moves, and handing that over |
 | `dori send` / `dori presence` / `dori transcribe` | messenger utilities: post or edit on Slack, Telegram or Discord; stay shown online; voice note to text |

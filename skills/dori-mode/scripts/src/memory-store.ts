@@ -141,6 +141,11 @@ export class Memory {
       .immediate();
   }
 
+  /** Back to a draft: nothing was sent. */
+  release(id: string) {
+    this.db.run("UPDATE attempts SET state='staged' WHERE scope=? AND id=? AND state='sending'", [this.scope, id]);
+  }
+
   acknowledge(id: string, receipt: string) {
     if (!receipt || receipt === "undefined" || receipt === "null") throw new WorklogError("missing delivery receipt");
     const result = this.db.run(

@@ -162,6 +162,41 @@ test("watched threads deliver other agents and exclude self identities and house
   expect(await pollSlackInbound(slack, ledger, identity)).toEqual([]);
 });
 
+test("a reply that was answered here is not new on the next machine, though Slack still lists it as unread", async () => {
+  const { w, slack, ledger } = setup("once");
+  const identity = { ...(await slackIdentity(slack, () => {})), viewOnce: true };
+  const root = await slack.post("C1", "ours");
+  const unread = (channel: string, thread: string, ts: string) => ({
+    root_msg: { channel, ts: thread, user: "U_OWNER" },
+    unread_replies: [{ ts, thread_ts: thread, user: "U_OWNER", text: "still unread" }],
+  });
+  w.view = [unread("C1", root.ts, "2000.1"), unread("C2", "10.1", "11.1")];
+  const seen = async (from: ThreadLedger) => (await pollSlackInbound(slack, from, identity)).map((m) => m.ts);
+  expect(await seen(ledger)).toEqual(["2000.1", "11.1"]);
+  await Bun.write(join(state.dir, "next.json"), Bun.file(join(state.dir, "once.json")));
+  const next = new ThreadLedger(join(state.dir, "next.json"));
+  expect(await seen(next)).toEqual([]);
+  w.view = [unread("C2", "10.1", "12.1")];
+  expect(await seen(next)).toEqual(["12.1"]);
+  // Once Dori writes there, the thread is followed from the place that was kept.
+  await next.record("C2", "10.1", "13.1");
+  w.view = [];
+  w.replies["C2:10.1"] = [{ ts: "12.5", user: "U_OWNER", text: "before our post" }];
+  expect(await seen(next)).toEqual(["12.5"]);
+});
+
+test("a reply that came just before our first post in a thread is printed, once", async () => {
+  const { w, slack, ledger } = setup("before");
+  const identity = { ...(await slackIdentity(slack, () => {})), viewOnce: true };
+  const post = await slack.post("C1", "on it", "10.1");
+  const also = { ts: "11.1", thread_ts: "10.1", user: "U_OWNER", text: "also do X" };
+  w.view = [{ root_msg: { channel: "C1", ts: "10.1", user: "U_OWNER" }, unread_replies: [also] }];
+  const seen = async () => (await pollSlackInbound(slack, ledger, identity)).map((m) => m.ts);
+  expect([await seen(), await seen()]).toEqual([["11.1"], []]);
+  w.replies["C1:10.1"]?.push({ ts: `${Number(post.ts) + 1}`, user: "U_OWNER", text: "and Y" });
+  expect(await seen()).toEqual([`${Number(post.ts) + 1}`]);
+});
+
 test("unread replies from the threads view and DMs with unreads are surfaced, each message once", async () => {
   const { w, slack, ledger } = setup("view");
   const identity = await slackIdentity(slack, (message) => {

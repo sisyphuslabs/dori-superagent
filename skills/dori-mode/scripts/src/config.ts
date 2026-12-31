@@ -55,6 +55,8 @@ export type DoriConfig = {
   /** Expected Git author and committer per lowercase `owner/repo`, for `verify-pr` and the lane footer. */
   readonly repoIdentities: Readonly<Record<string, CommitIdentity>>;
   readonly supervision: SupervisionOptions;
+  /** `required`: this machine writes to Slack only while it holds the answer right (`dori right`); absent = always. */
+  readonly answerRight?: "required";
 };
 
 export const defaultConfig = (home = homedir()): DoriConfig => ({
@@ -186,6 +188,10 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
   checkSupervision(raw.supervision);
+  if (raw.answerRight !== undefined && raw.answerRight !== "required")
+    throw new ConfigError(
+      `invalid answerRight: expected "required" or no setting, not ${JSON.stringify(raw.answerRight)}`,
+    );
   const merged: DoriConfig = {
     ...base,
     ...raw,

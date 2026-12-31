@@ -7,6 +7,7 @@ import { laneCommands } from "./cli-lanes.ts";
 import { memory } from "./cli-memory.ts";
 import { messengerCommands, messengerErrors } from "./cli-messenger.ts";
 import { opsCommands } from "./cli-ops.ts";
+import { right } from "./cli-right.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
@@ -62,6 +63,8 @@ const USAGE = `dori <command> [options]
   send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID | --draft ID]
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
   presence <slack|discord>             keep the account shown as online until stopped
+  right [give MACHINE [--wait SECONDS] [--lead-idle] | take FILE | take --alone | drop]
+                                       which of two machines answers on Slack, and handing that over; needs answerRight in the config
   transcribe <audio-file>              run hooks.transcribe and print the text
   inbound slack|telegram [--loop MIN]  print INBOUND lines: Slack unread thread replies / Telegram owner DMs, edits and media + configured topic
                                        slack --rest-to FILE: stdout keeps DMs and mention counts, thread replies go to FILE
@@ -114,6 +117,9 @@ const flags = parseArgs({
     draft: { type: "string" },
     "if-changed": { type: "string" },
     open: { type: "boolean" },
+    alone: { type: "boolean" },
+    "lead-idle": { type: "boolean" },
+    wait: { type: "string" },
   },
 });
 
@@ -123,6 +129,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...laneCommands,
   ...opsCommands,
   ...messengerCommands,
+  right,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 

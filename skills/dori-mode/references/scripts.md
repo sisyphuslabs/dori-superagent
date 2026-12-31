@@ -37,6 +37,7 @@ Needs: Bun 1.5.0+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`clo
 | `heavyMinSlots`, `heavyMaxSlots`, `heavyJobMemGb`, `heavyMaxLoad` | 1, 4, 4, 80 | `heavy` (the old `heavySlots` is read as `heavyMaxSlots`) |
 | `deadPanePatterns` | `has stopped`, `no suitable jobs` | `dead-panes` |
 | `guard` | load 150/80, 20% memory, 50 GB disk, 20 panes | `guard` |
+| `answerRight` | none | `send`, `inbound slack`, `presence slack`, `right`: `"required"` lets this machine write to Slack only while it holds the answer right (see `dori right`). Set it on both machines of a move before the second one starts; without it a machine always answers |
 | `hooks.threadReply`, `hooks.threadDone` | none | `freshness`, `close` |
 | `hooks.transcribe` | none | `transcribe` (argv with `{file}`, prints the text) |
 | `supervision` | no ceilings by default (set wallMinutes, tokens or costUsd to enable); hung after 20 min | `freshness`, `launch`, `close` (see Supervision below) |
@@ -165,6 +166,8 @@ Prints `CAN_LAUNCH` and exits 0 when the host has room for another lane. Otherwi
 ### `dori send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]`
 Posts a message, or edits one with `--edit`. Tokens come from `DORI_SLACK_TOKEN`, or when that is unset or empty from the file `DORI_SLACK_TOKEN_FILE` names (plus `DORI_SLACK_COOKIE` for a user token). The file must be a regular file you own and owner-only (`chmod 600`), checked and read through one open descriptor; a file open to group or others, owned by someone else, not a regular file (a FIFO never blocks the read), missing or empty is refused. Windows has no mode bits or uid to check, so there the file's ACL is the owner's to set, and `dori boot` prints `SLACK token-file: the token file's NTFS ACL is not checked on Windows; ...` as a reminder. Other tokens come from `DORI_TELEGRAM_TOKEN` or `DORI_DISCORD_TOKEN`. Text containing `$(` is refused, since it can only come from a shell string. Rate limits are retried with the server's wait time; other errors fail at once.
 
+A message POST that returns a server error, or gets no answer in time, may already have landed. A call has 15 seconds for its whole answer, a Telegram long poll 15 more than it waits, a file 300. Check the original destination before taking further action. Dori retries explicit HTTP 429 refusals and backs off on transient server errors for reads; a read without an answer fails, and the next poll makes it again. A draft with an uncertain delivery remains unpublished until you verify the outcome.
+
 ### `dori presence <slack|discord>`
 Keeps the account shown as online until stopped.
 - **Discord:** the bot connects to the gateway and identifies as online.
@@ -172,7 +175,7 @@ Keeps the account shown as online until stopped.
 - Run one instance per account. Two writers flip each other's presence.
 
 ### `dori inbound slack [--loop MIN]`
-For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds.
+For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds. A reply is marked read after it is printed, so a process that ends in between prints it once more after a restart. A followed thread Slack no longer has (`thread_not_found`) is dropped from `<stateDir>/slack-threads.json`, and one this token cannot read is skipped; each says so once as a `WARN` line, which an `^INBOUND` filter hides.
 
 Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from three places, each message once:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
@@ -192,6 +195,21 @@ Prints `INBOUND <source> <chat> <thread> <update-id> mid=<message_id> <from> <te
 - edits arrive too: `edited_message` updates are polled and printed as their own `edit` kind, carrying the edited text;
 - env ids are validated at start — `DORI_TELEGRAM_OWNER_ID`, `DORI_TELEGRAM_GROUP_ID` and `DORI_TELEGRAM_TOPIC_ID` must match `/^-?\d+$/` after trimming; empty, whitespace-only, `1e3` and `0x10` are refused with an error naming the variable;
 - reuses the bot token the skill already stores (`DORI_TELEGRAM_TOKEN`).
+
+### `dori right [give <machine> [--wait SECONDS] [--lead-idle] | take <file> | take --alone | drop]`
+For a move to another machine, where two Doris with one Slack account run at the same time for a while. Exactly one of them may answer. With `answerRight: "required"`, every call that writes to Slack is refused with `NO_ANSWER_RIGHT` on a machine that does not hold the right, and `inbound slack` there prints `INBOUND_WAITING` and neither reads nor marks anything. While `give` waits for the lead it prints `INBOUND_PAUSED`: the lead should still answer what it has read. A new machine starts without the right. A running `inbound` or `presence` reads the setting on every tick; one started by a Dori older than this command has to be started again. With the setting, a reply of the threads view is printed once, also while Slack still lists it as unread; an unread direct message or mention keeps its `unread` line on whichever machine reads. Telegram and Discord are not covered, nor is a helper that posts by itself instead of through `dori send`.
+
+```text
+first machine    set answerRight, wait for INBOUND_WAITING from the running watch
+first machine    dori right take --alone        once, before the second machine starts
+new machine      dori right                     prints its name
+first machine    dori right give <name>         prints a file; from here nobody answers
+new machine      dori right take <file>         after copying the file over
+```
+
+`give` stops reading, waits until `leadPane` has been idle on two looks 5 seconds apart, at most `--wait` seconds (300), waits for the posts under way, and writes the file, which also says how far every followed thread was read. The new machine reads on from there, so what was written in between is answered once, by it. If the lead does not get idle in time, nothing has changed. Run it from another terminal or in the background: a lead that waits for its own command is never idle. Without `leadPane` you look yourself, in two steps: `give <name> --lead-idle` stops the reading and answers `NOT_YET`; look at the lead, and once it has answered everything it read, run the same command again.
+
+Only one `give` runs at a time. A `give` or `take` that was cut off is run again. Cut off anywhere, it leaves nobody answering, never two. A file that was used, or that is older than the last move the machine knows of, is refused. If the machine that holds the right is gone for good, `take --alone` on the other one is your word that it no longer runs; run `drop` on it before its Dori starts again. No hand-over says then how far it had read: copy its `slack-threads.json` into the state folder first if you can still reach the disk. With an old copy the replies it has answered are read again, and threads it opened later are not followed. The same holds when a hand-over was never taken and you take the right back with `take --alone`: until `drop` has run over there, the file you copied still works. The clocks of the two machines must agree to within the time between two moves. The machine's name comes from its own id (`/etc/machine-id`, or the hardware id on macOS), so a copied home folder does not bring the right along. A cloned disk or snapshot does: give the clone a new `/etc/machine-id` or its own `DORI_MACHINE_ID` before its Dori starts. A container often has none: set `DORI_MACHINE_ID` to 32 random hex digits, different on each machine.
 
 ### `dori transcribe <audio-file>`
 Runs `hooks.transcribe` and prints the transcript. A failed or empty transcription is an error, never an empty message.

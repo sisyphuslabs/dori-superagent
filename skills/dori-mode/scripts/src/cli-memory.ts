@@ -1,5 +1,6 @@
 import { type Cli, type Command, die } from "./cli-context.ts";
 import { Memory } from "./memory-store.ts";
+import { AnswerRightError } from "./messenger/http.ts";
 import { WorklogError } from "./worklog.ts";
 
 function open(cli: Cli, platform: string) {
@@ -61,7 +62,11 @@ export async function deliver(cli: Cli, post: () => Promise<string | number>) {
       receipt = await post();
       const valid = cli.key === "slack" ? /^\d+\.\d+$/ : /^[1-9]\d*$/;
       if (!valid.test(String(receipt))) throw new WorklogError("invalid receipt");
-    } catch {
+    } catch (e) {
+      if (e instanceof AnswerRightError) {
+        store.release(id); // refused before anything was sent, so it is still a draft
+        throw e;
+      }
       throw new WorklogError("delivery uncertain; check the destination before taking further action");
     }
     console.log(`SENT ${receipt}`);
