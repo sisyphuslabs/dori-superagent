@@ -1,5 +1,5 @@
 import type { GuardThresholds } from "./config.ts";
-import type { HostSample } from "./host-guard.ts";
+import { type HostSample, lowDisk } from "./host-guard.ts";
 import { type Lane, statusOf } from "./registry.ts";
 
 export type LaunchVerdict = { readonly ok: boolean; readonly reasons: readonly string[] };
@@ -7,7 +7,7 @@ export type LaunchVerdict = { readonly ok: boolean; readonly reasons: readonly s
 export const canLaunch = (s: HostSample, t: GuardThresholds): LaunchVerdict => {
   const reasons: string[] = [];
   if (s.memFreePct < t.memFreeMinPct) reasons.push(`memory free ${+s.memFreePct.toFixed(1)}% < ${t.memFreeMinPct}%`);
-  if (s.diskFreeGb < t.diskFreeMinGb) reasons.push(`disk free ${s.diskFreeGb.toFixed(0)} GB < ${t.diskFreeMinGb} GB`);
+  reasons.push(...lowDisk(s, t));
   if (t.panesMax > 0 && s.panes < 0) reasons.push("session count unknown");
   if (t.panesMax > 0 && s.panes >= t.panesMax) reasons.push(`panes ${s.panes} >= ${t.panesMax}`);
   return { ok: reasons.length === 0, reasons };

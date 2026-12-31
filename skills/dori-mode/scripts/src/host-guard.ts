@@ -1,4 +1,7 @@
-import type { GuardThresholds } from "./config.ts";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+
+import type { DoriConfig, GuardThresholds } from "./config.ts";
 import { type ChosenRuntimes, type Runner, runtimesFor } from "./run.ts";
 import { listSessions } from "./sessions.ts";
 
@@ -6,6 +9,8 @@ export type HostSample = {
   readonly load1: number;
   readonly memFreePct: number;
   readonly diskFreeGb: number;
+  /** The folder that has only this much, when that is over 1 GB less than `/` has. */
+  readonly diskPath?: string;
   readonly swapFreeGb: number;
   readonly panes: number;
 };
@@ -50,14 +55,44 @@ export const sampleLoadMemory = async (run: Runner): Promise<LoadMemory> => {
   return { load1, memFreePct: memKnown ? memRead : 100, loadKnown, memKnown };
 };
 
+/** Where dori and its lanes write. On Linux each of these is often a volume of its own. */
+export const writtenPaths = (c: Pick<DoriConfig, "stateDir" | "sessionsDir" | "defaultCwd">): string[] => [
+  "/",
+  c.stateDir,
+  c.sessionsDir,
+  c.defaultCwd,
+];
+
+/** The folder itself, or the nearest one above it that exists: a first run has not made its state folder yet. */
+const existing = (path: string): string => {
+  const above = dirname(path);
+  return above === path || existsSync(path) ? path : existing(above);
+};
+
+/** The least free space among the folders. Volumes that share their space, as on macOS, stay one: `/`. */
+const leastDisk = async (
+  run: Runner,
+  paths: readonly string[],
+): Promise<Pick<HostSample, "diskFreeGb" | "diskPath">> => {
+  const read = async (path: string) => {
+    const df = await run(["df", "-k", existing(path)]);
+    // The number before the capacity: a network share can have spaces in the name that comes first.
+    return { path, freeGb: num(/\s(\d+)\s+\d+%/.exec(df.out.split("\n").at(-1) ?? "")?.[1], 0) / 1_048_576 };
+  };
+  const [first, ...rest] = await Promise.all(paths.map(read));
+  const least = rest.reduce((a, b) => (b.freeGb < a.freeGb ? b : a), first ?? { path: "/", freeGb: 0 });
+  // Two reads of one volume differ by what was written in between.
+  const apart = least.freeGb < (first?.freeGb ?? 0) - 1;
+  return { diskFreeGb: least.freeGb, ...(apart ? { diskPath: least.path } : {}) };
+};
+
 export const sampleHost = async (
   run: Runner,
-  dataPath = "/",
+  diskPaths: readonly string[],
   rts: ChosenRuntimes = runtimesFor({}, process.env, run),
 ): Promise<HostSample> => {
   const { load1, memFreePct } = await sampleLoadMemory(run);
-  const df = await run(["df", "-k", dataPath]);
-  const diskFreeGb = num(df.out.split("\n").at(-1)?.trim().split(/\s+/)[3], 0) / 1_048_576;
+  const disk = await leastDisk(run, diskPaths);
   const swap = await run(["sysctl", "-n", "vm.swapusage"]);
   const swapFreeGb = num(/free = ([\d.]+)M/.exec(swap.out)?.[1], 0) / 1024;
   // A failed session list (no runtime, a refused call) is -1, never 0: an unknown count must not pass the guard.
@@ -65,14 +100,19 @@ export const sampleHost = async (
     (sessions) => sessions.length,
     () => -1,
   );
-  return { load1, memFreePct, diskFreeGb, swapFreeGb, panes };
+  return { load1, memFreePct, ...disk, swapFreeGb, panes };
 };
+
+export const lowDisk = (s: HostSample, t: GuardThresholds): string[] =>
+  s.diskFreeGb < t.diskFreeMinGb
+    ? [`disk free ${s.diskFreeGb.toFixed(0)} GB${s.diskPath ? ` in ${s.diskPath}` : ""} < ${t.diskFreeMinGb} GB`]
+    : [];
 
 export const alertReasons = (s: HostSample, t: GuardThresholds): string[] => {
   const r: string[] = [];
   if (s.load1 > t.loadAlert) r.push(`load ${s.load1.toFixed(0)} > ${t.loadAlert}`);
   if (s.memFreePct < t.memFreeMinPct) r.push(`memory free ${+s.memFreePct.toFixed(1)}% < ${t.memFreeMinPct}%`);
-  if (s.diskFreeGb < t.diskFreeMinGb) r.push(`disk free ${s.diskFreeGb.toFixed(0)} GB < ${t.diskFreeMinGb} GB`);
+  r.push(...lowDisk(s, t));
   if (t.panesMax > 0 && s.panes < 0) r.push("session count unknown");
   if (t.panesMax > 0 && s.panes > t.panesMax) r.push(`panes ${s.panes} > ${t.panesMax}`);
   return r;

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acquireSlot, releaseSlot } from "../src/heavy-slot.ts";
-import { guardTick, sampleHost, sampleLoadMemory } from "../src/host-guard.ts";
+import { alertReasons, guardTick, sampleHost, sampleLoadMemory, writtenPaths } from "../src/host-guard.ts";
+import { canLaunch } from "../src/routing.ts";
 import type { Runner } from "../src/run.ts";
 import { fakeClock, withState } from "./fakes.ts";
 
@@ -44,9 +45,40 @@ test("the host guard alerts on low disk, clears when it recovers, and flips comp
   expect(recovered.slice(1)).toEqual(["HOST_GUARD COMPUTE_BUSY load 120"]);
 });
 
+const lowDisk = { loadAlert: 150, loadOk: 80, memFreeMinPct: 20, diskFreeMinGb: 50, panesMax: 0 };
+const volumes =
+  (freeGb: Record<string, number>, source = "/dev/x"): Runner =>
+  async (argv) =>
+    argv[0] === "df"
+      ? {
+          code: 0,
+          out: `Filesystem 1K-blocks Used Available Use% Mounted\n${source} 9 7 ${Math.round((freeGb[argv[2] ?? ""] ?? 0) * 1024 ** 2)} 1% /`,
+          err: "",
+        }
+      : { code: 127, out: "", err: "" };
+
+test.each(["stateDir", "sessionsDir", "defaultCwd"])(
+  "a full volume under %s stops a launch and is named",
+  async (key) => {
+    // The folder is not made yet: its volume is that of the nearest folder above it.
+    const folder = join(state.dir, "not", "yet");
+    const paths = writtenPaths({ stateDir: "/", sessionsDir: "/", defaultCwd: "/", [key]: folder });
+    const full = await sampleHost(volumes({ "/": 300, [state.dir]: 3 }, "//nas/My Share"), paths);
+    expect(canLaunch(full, lowDisk).reasons).toEqual([`disk free 3 GB in ${folder} < 50 GB`]);
+    expect(alertReasons(full, lowDisk)).toEqual([...canLaunch(full, lowDisk).reasons]);
+  },
+);
+
+test("volumes that share their space, as on macOS, read as one: no folder is named", async () => {
+  const paths = writtenPaths({ stateDir: state.dir, sessionsDir: "/", defaultCwd: "/" });
+  const s = await sampleHost(volumes({ "/": 12, [state.dir]: 11.9 }), paths);
+  expect(canLaunch(s, lowDisk).reasons).toEqual(["disk free 12 GB < 50 GB"]);
+});
+
 test("on Linux the host guard reports 0% free when MemAvailable is 0", async () => {
   const s = await sampleHost(
     linuxHost("MemTotal:       16000000 kB\nMemFree:               0 kB\nMemAvailable:          0 kB\n"),
+    ["/"],
   );
   expect(s.memFreePct).toBe(0);
 });
@@ -54,12 +86,13 @@ test("on Linux the host guard reports 0% free when MemAvailable is 0", async () 
 test("on Linux the host guard reads free memory from /proc/meminfo when memory_pressure is missing", async () => {
   const s = await sampleHost(
     linuxHost("MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:    4000000 kB\n"),
+    ["/"],
   );
   expect(s.memFreePct).toBe(25);
 });
 
 test("free memory is not rounded, so 27.6% does not pass as 28%", async () => {
-  const s = await sampleHost(linuxHost("MemTotal:       10000000 kB\nMemAvailable:    2760000 kB\n"));
+  const s = await sampleHost(linuxHost("MemTotal:       10000000 kB\nMemAvailable:    2760000 kB\n"), ["/"]);
   expect(s.memFreePct).toBeCloseTo(27.6, 5);
 });
 
@@ -89,8 +122,8 @@ test("an empty load output is unknown, not a load of 0", async () => {
 });
 
 test("the host guard keeps memory at 100% when neither memory_pressure nor /proc/meminfo works", async () => {
-  expect((await sampleHost(linuxHost(null))).memFreePct).toBe(100);
-  expect((await sampleHost(linuxHost("MemTotal:       16000000 kB\n"))).memFreePct).toBe(100);
+  expect((await sampleHost(linuxHost(null), ["/"])).memFreePct).toBe(100);
+  expect((await sampleHost(linuxHost("MemTotal:       16000000 kB\n"), ["/"])).memFreePct).toBe(100);
 });
 
 const onePolicy = (minSlots: number) => ({ minSlots, maxSlots: 1, maxLoad: 80, jobMemGb: 4, memFreeMinPct: 15 });

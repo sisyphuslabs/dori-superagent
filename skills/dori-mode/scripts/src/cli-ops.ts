@@ -15,7 +15,7 @@ import {
   releaseSlot,
   type SlotDeps,
 } from "./heavy-slot.ts";
-import { guardTick, sampleHost, sampleLoadMemory } from "./host-guard.ts";
+import { guardTick, sampleHost, sampleLoadMemory, writtenPaths } from "./host-guard.ts";
 import { fetchHttp } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { Reports } from "./reports.ts";
@@ -141,12 +141,12 @@ export const opsCommands: Readonly<Record<string, Command>> = {
     const minutes = loopMinutes();
     console.log("HOST_GUARD_READY");
     await every(minutes, async () => {
-      for (const line of guardTick(await sampleHost(run), config.guard, state)) console.log(line);
+      for (const line of guardTick(await sampleHost(run, writtenPaths(config)), config.guard, state)) console.log(line);
     });
   },
   heavy,
   "can-launch": async ({ config }) => {
-    const v = canLaunch(await sampleHost(run), config.guard);
+    const v = canLaunch(await sampleHost(run, writtenPaths(config)), config.guard);
     console.log(v.ok ? "CAN_LAUNCH" : `HOLD ${v.reasons.join(" | ")}`);
     process.exit(v.ok ? 0 : 4);
   },
