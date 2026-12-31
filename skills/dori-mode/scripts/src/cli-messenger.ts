@@ -165,11 +165,16 @@ const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
     }
   console.log("INBOUND_READY slack");
   await every(minutes, async () => {
+    let mark = async (): Promise<void> => {};
+    const afterPrint = (m: typeof mark): void => {
+      mark = m;
+    };
     writeInbound(
-      await pollSlackInbound(slack, ledger, { ...self, warn }),
+      await pollSlackInbound(slack, ledger, { ...self, warn, afterPrint }),
       (line) => console.log(line),
       restTo ? (text) => appendFileSync(restTo, text) : undefined,
     );
+    await mark();
   });
 };
 

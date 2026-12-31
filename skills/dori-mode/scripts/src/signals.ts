@@ -117,7 +117,7 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
     case "url": {
       let res: { readonly status: number; readonly body: string };
       try {
-        res = await (io.http ?? fetchHttp)({ method: "GET", url: sig.url });
+        res = await (io.http ?? fetchHttp)({ method: "GET", url: sig.url, timeoutMs: COMMAND_TIMEOUT_MS });
       } catch (e) {
         return { signal: s, ok: false, detail: `request failed: ${short(String(e))}` };
       }

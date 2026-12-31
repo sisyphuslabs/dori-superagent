@@ -1,7 +1,7 @@
 import { MessengerError } from "./http.ts";
 import type { Slack } from "./slack.ts";
 import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
-import { type ThreadLedger, tsAfter } from "./thread-ledger.ts";
+import { type LedgerThread, type ThreadLedger, tsAfter } from "./thread-ledger.ts";
 
 export type Inbound = {
   readonly source: "threads-view" | "own-thread" | "unread";
@@ -30,6 +30,11 @@ export type InboundOptions = SlackIdentity & {
   readonly threadsViewLimit?: number;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
+  /**
+   * Given the step that marks this poll's replies read, to run once they are printed: a process that ends before that
+   * reads them again. Without it the poll marks them itself.
+   */
+  readonly afterPrint?: (mark: () => Promise<void>) => void;
 };
 
 /**
@@ -72,7 +77,7 @@ export const formatSlackInbound = (i: Inbound): string =>
 
 /**
  * Prints one poll's lines, priority first. With `rest`, the other lines go there in one write; if that write fails they
- * go to `out` instead, because the poll has already marked them seen and would never fetch them again.
+ * go to `out` instead, because the poll is marked read next and would never fetch them again.
  */
 export const writeInbound = (
   all: readonly Inbound[],
@@ -93,6 +98,14 @@ export const writeInbound = (
   for (const i of split.rest) out(formatSlackInbound(i));
 };
 
+/** Slack's reasons that concern one conversation, so the others can still be read. Any other failure fails the poll. */
+const ABOUT_ONE_THREAD: ReadonlySet<string> = new Set([
+  "thread_not_found",
+  "channel_not_found",
+  "not_in_channel",
+  "missing_scope", // granted per kind of conversation: channels, groups, DMs
+]);
+
 export const pollSlackInbound = async (
   slack: Slack,
   ledger: ThreadLedger,
@@ -107,6 +120,13 @@ export const pollSlackInbound = async (
     out.push(i);
   };
   const fromOthers = (m: Msg) => fromOtherSlackIdentity(m, opts);
+  // Marked only once every call is through: the caller prints nothing of a poll that throws.
+  const read = new Map<string, LedgerThread>();
+  const saw = (channel: string, rootTs: string, seenTs: string) => {
+    const last = read.get(`${channel}:${rootTs}`);
+    if (!last || tsAfter(seenTs, last.seenTs)) read.set(`${channel}:${rootTs}`, { channel, rootTs, seenTs });
+  };
+  const gone: LedgerThread[] = [];
 
   const limit = opts.threadsViewLimit ?? 20;
   const view = (await userTokenOnly(
@@ -124,18 +144,32 @@ export const pollSlackInbound = async (
     for (const m of t.unread_replies ?? []) {
       if (!m.ts || !fromOthers(m)) continue;
       add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
-      if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
+      if (m.thread_ts) saw(channel, m.thread_ts, m.ts);
     }
   }
 
-  for (const t of await ledger.list()) {
-    const r = (await slack.call("conversations.replies", {
-      channel: t.channel,
-      ts: t.rootTs,
-      oldest: t.seenTs,
-      inclusive: false,
-      limit: 50,
-    })) as { messages?: readonly Msg[] };
+  for (const kept of await ledger.list()) {
+    const shown = read.get(`${kept.channel}:${kept.rootTs}`)?.seenTs;
+    const t = shown !== undefined && tsAfter(shown, kept.seenTs) ? { ...kept, seenTs: shown } : kept;
+    let r: { messages?: readonly Msg[] };
+    try {
+      r = (await slack.call("conversations.replies", {
+        channel: t.channel,
+        ts: t.rootTs,
+        oldest: t.seenTs,
+        inclusive: false,
+        limit: 50,
+      })) as typeof r;
+    } catch (e) {
+      const why = e instanceof MessengerError ? e.code : undefined;
+      if (why === undefined || !ABOUT_ONE_THREAD.has(why)) throw e;
+      const dead = why === "thread_not_found";
+      if (dead) gone.push(t);
+      opts.warn?.(
+        `slack thread ${t.channel}:${t.rootTs}: ${why}; ${dead ? "no longer followed" : "skipped in this poll"}`,
+      );
+      continue;
+    }
     let newest = t.seenTs;
     for (const m of r.messages ?? []) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
@@ -143,7 +177,7 @@ export const pollSlackInbound = async (
       if (fromOthers(m))
         add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
     }
-    if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
+    if (newest !== t.seenTs) saw(t.channel, t.rootTs, newest);
   }
 
   const counts = (await userTokenOnly(slack, "client.counts", {}, "the unread counts", opts.warn)) as {
@@ -159,5 +193,17 @@ export const pollSlackInbound = async (
     if (c.has_unreads || (c.mention_count ?? 0) > 0)
       add({ source: "unread", channel: c.id, ts: "", text: `${c.mention_count ?? 0} mention(s), unread` });
   }
+  const mark = async (): Promise<void> => {
+    try {
+      for (const t of read.values()) await ledger.markSeen(t.channel, t.rootTs, t.seenTs);
+      for (const t of gone) await ledger.forget(t.channel, t.rootTs);
+    } catch (e) {
+      opts.warn?.(
+        `thread list: ${e instanceof Error ? e.message : String(e)}; replies of this poll may be printed again`,
+      );
+    }
+  };
+  if (opts.afterPrint) opts.afterPrint(mark);
+  else await mark();
   return out;
 };

@@ -47,6 +47,12 @@ export class ThreadLedger {
     await this.save();
   }
 
+  /** A thread Slack no longer has; asking for it would fail in every poll. */
+  async forget(channel: string, rootTs: string): Promise<void> {
+    await this.load();
+    if (this.threads.delete(this.key(channel, rootTs))) await this.save();
+  }
+
   async list(): Promise<LedgerThread[]> {
     await this.load();
     return [...this.threads.values()];
