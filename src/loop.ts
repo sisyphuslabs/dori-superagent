@@ -7,6 +7,7 @@ import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
 import { audit, HOUR } from "./loop-audit.ts";
 import { acquire, holds, release } from "./loop-lock.ts";
+import { type Outside, startOutside, syncOutside } from "./outside.ts";
 import { briefPlacementProblem } from "./placement.ts";
 import { refText } from "./refs.ts";
 import type { LoopRun } from "./store-types.ts";
@@ -30,7 +31,7 @@ async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: string): 
 async function sync(d: Deps, run: LoopRun): Promise<void> {
   for (const item of d.store.items()) {
     try {
-      if (item.status === "running") {
+      if (item.status === "running" && !item.outside) {
         const lane = d.store.lane(item.id);
         if (lane?.status === "done") {
           item.status = "done";
@@ -68,9 +69,18 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
 
 const isOpenLane = (status: string): boolean => status !== "done" && status !== "lost";
 
+/** What fills the lane limit: open lanes, jobs reported as running outside, and outside items that may be running. */
+const busyKeys = (d: Deps, outside: Outside | undefined): Set<string> =>
+  new Set([
+    ...d.store.lanes().flatMap((l) => (isOpenLane(l.status) ? [l.key] : [])),
+    ...(outside?.running ?? []),
+    ...d.store.items().flatMap((i) => (i.status === "running" && i.outside ? [i.id] : [])),
+  ]);
+
 async function pull(
   d: Deps,
   run: LoopRun,
+  outside: Outside,
   maxLanes: number,
   maxStarts: number,
   maxLoad: number | undefined,
@@ -81,7 +91,7 @@ async function pull(
     return;
   }
   const host = d.host();
-  const open = d.store.lanes().filter((l) => isOpenLane(l.status)).length;
+  const open = busyKeys(d, outside).size;
   let starts = Math.max(0, Math.min(maxLanes - open, maxStarts));
   const candidates = d.store
     .items()
@@ -103,10 +113,22 @@ async function pull(
   // A failed item counts toward MAX_ATTEMPTS and then becomes a question, so it never blocks the items behind it.
   let tried = 0;
   for (; tried < Math.min(starts, candidates.length); tried++) {
-    const item = candidates[tried]!;
+    const stop = d.store.stop();
+    if (stop) {
+      run.held.push(`stopped: ${stop.reason}; no more starts this run`);
+      break;
+    }
     if (!holds(d, nonce)) {
       run.held.push("lock lost to another loop; no more starts this run");
       break;
+    }
+    // Read again: the item may have been dropped or changed while an earlier start was awaited.
+    const item = d.store.item(candidates[tried]!.id);
+    if (item?.status !== "open" || item.decision) continue;
+    if (outside.start) {
+      await startOutside(d, run, item, outside.start);
+      run.started.push(`${item.id} (p${item.priority})`);
+      continue;
     }
     try {
       await startLane(d, item.id, item.brief, { cwd: item.cwd });
@@ -183,16 +205,17 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
     }
     const run: LoopRun = { at: d.now(), synced: [], findings: [], started: [], held: [], asked: [] };
     await sync(d, run);
+    const outside = await syncOutside(d, run);
     await audit(d, run);
-    await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
+    if (outside) await pull(d, run, outside, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
     ask(d, run);
     const items = d.store.items();
     const running = new Set(items.filter((i) => i.status === "running").map((i) => i.id));
-    const lanes = d.store.lanes().filter((l) => isOpenLane(l.status));
+    const busy = [...busyKeys(d, outside)];
     run.status = {
-      lanes: lanes.length,
+      lanes: busy.length,
       maxLanes,
-      adhoc: lanes.filter((l) => !running.has(l.key)).map((l) => l.key),
+      adhoc: busy.filter((key) => !running.has(key)),
       items: {
         open: items.filter((i) => i.status === "open").length,
         decide: items.filter((i) => i.status === "open" && i.decision).length,

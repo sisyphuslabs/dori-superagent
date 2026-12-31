@@ -80,7 +80,8 @@ export function backlogDecide(d: Deps, id: string, answer: string): void {
 
 export function backlogDrop(d: Deps, id: string, why = "dropped"): void {
   const item = knownItem(d, id);
-  if (item.status === "running") throw new Refusal(`item ${id} is running as a lane; close the lane first`);
+  if (item.status === "running" && !item.outside)
+    throw new Refusal(`item ${id} is running as a lane; close the lane first`);
   item.status = "dropped";
   log(d, item, "drop", why);
 }

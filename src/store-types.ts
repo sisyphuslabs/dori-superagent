@@ -77,6 +77,8 @@ export type Item = {
   remindedAt?: number;
   attempts: number;
   startFailures?: number;
+  /** Started by hooks.startCommand (or found running there): it has no lane, and hooks.statusCommand says how it ends. */
+  outside?: true;
   source?: string;
   createdAt: number;
   updatedAt: number;
