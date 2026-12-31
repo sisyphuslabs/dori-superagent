@@ -1,3 +1,4 @@
+import { oneLine, quoted } from "../one-line.ts";
 import { MessengerError } from "./http.ts";
 import type { Slack } from "./slack.ts";
 import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
@@ -68,7 +69,9 @@ export const splitInbound = (all: readonly Inbound[]): { readonly priority: Inbo
 });
 
 export const formatSlackInbound = (i: Inbound): string =>
-  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
+  oneLine(
+    `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${quoted((i.text ?? "").slice(0, 200))}`,
+  );
 
 /**
  * Prints one poll's lines, priority first. With `rest`, the other lines go there in one write; if that write fails they

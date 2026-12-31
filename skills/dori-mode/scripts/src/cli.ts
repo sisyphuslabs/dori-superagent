@@ -11,6 +11,7 @@ import { ConfigError, loadConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
 import { LaunchError } from "./launch.ts";
+import { crash, foldOutput } from "./one-line.ts";
 import { Registry } from "./registry.ts";
 import { realClock, run } from "./run.ts";
 
@@ -67,11 +68,14 @@ const USAGE = `dori <command> [options]
                                        slack --rest-to FILE: stdout keeps DMs and mention counts, thread replies go to FILE
                                        the Dori posted in (any helper), DMs and channels with unread mentions`;
 
+const [command = "", ...rest] = process.argv.slice(2);
+/** What runs on, and the lead reads line by line. */
+const watcher = ["watch", "freshness", "dead-panes", "guard", "inbound", "presence"].includes(command);
+if (watcher) foldOutput();
 const config = await loadConfig().catch((e: unknown) =>
   e instanceof ConfigError ? die(e.message) : Promise.reject(e),
 );
 const deps: FlowDeps = { run, clock: realClock, registry: new Registry(config.stateDir), config };
-const [command = "", ...rest] = process.argv.slice(2);
 
 const flags = parseArgs({
   args: rest,
@@ -147,5 +151,6 @@ try {
     [...messengerErrors, ...journalErrors].some((type) => e instanceof type)
   )
     die((e as Error).message);
+  if (watcher) crash(e);
   throw e;
 }
