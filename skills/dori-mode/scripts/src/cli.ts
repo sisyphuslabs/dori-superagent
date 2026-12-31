@@ -22,6 +22,7 @@ const USAGE = `dori <command> [options]
   attach <key> [--print]               watch an omo-host lane: an hc terminal running omo's attached TUI client (--print: the command only)
   sync   [--write]                     registry vs live panes; read-only unless --write
   boot                                 read-only check after a restart: Slack auth, vanished panes, journals, open worklog items, stale watches
+  restore [--dry-run] [--paused]       after a reboot or a dead herdr: reopen each open herdr lane with its own command, in its own session
   report <key> --kind milestone|blocker|question|halted|done --text TEXT
                                        append a durable progress report and print its [REPORT] line
   checkpoint <key> --step ID --result TEXT --evidence PATH [--remote-effect RECEIPT]...
@@ -106,6 +107,7 @@ const flags = parseArgs({
     outcome: { type: "string" },
     lesson: { type: "string" },
     "dry-run": { type: "boolean" },
+    paused: { type: "boolean" },
     print: { type: "boolean" },
     global: { type: "boolean" },
     source: { type: "string" },

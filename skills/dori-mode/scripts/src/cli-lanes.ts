@@ -1,4 +1,4 @@
-/** dori launch, adopt, attach, claim-done, object-done, close, pause and resume. */
+/** dori launch, adopt, attach, claim-done, object-done, close, pause, resume and restore. */
 import { OmoHostRuntime } from "../../../../src/runtime/omo-host/index.ts";
 import { type Command, die } from "./cli-context.ts";
 import { claimDone, closeLane, objectDone } from "./done-flow.ts";
@@ -7,6 +7,7 @@ import { type LaunchInput, launchLane, prepareLaunch } from "./launch.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { shellQuote } from "./launch-footer.ts";
 import { sessionOf } from "./registry.ts";
+import { restoreLanes } from "./restore.ts";
 import { runtimesOf } from "./run.ts";
 
 const launch: Command = async ({ key, opt, need, ceiling, strings, values, deps }) => {
@@ -101,6 +102,13 @@ const pauseOrResume: Command = async ({ command, key, opt, lane, deps }) => {
   process.exit(r.code);
 };
 
+const restore: Command = async ({ values, deps }) => {
+  const r = await restoreLanes(deps, { dryRun: Boolean(values["dry-run"]), paused: Boolean(values["paused"]) });
+  for (const line of r.lines) console.log(line);
+  console.log(r.exitCode === 0 ? "RESTORE_OK" : "RESTORE_INCOMPLETE");
+  process.exit(r.exitCode);
+};
+
 export const laneCommands: Readonly<Record<string, Command>> = {
   launch,
   adopt,
@@ -116,4 +124,5 @@ export const laneCommands: Readonly<Record<string, Command>> = {
   close,
   pause: pauseOrResume,
   resume: pauseOrResume,
+  restore,
 };

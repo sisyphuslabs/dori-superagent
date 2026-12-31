@@ -132,6 +132,12 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
       lanes.push(lane);
     }
   }
+  // After a restart nothing else brings these back to the lead's mind: restore leaves them as they are.
+  const paused = registered.filter((lane) => statusOf(lane) === "paused").map((lane) => lane.key);
+  if (paused.length)
+    lines.push(
+      `PAUSED ${paused.join(" ")} (dori restore --paused opens a herdr lane without an agent, dori resume ends the pause)`,
+    );
   // A failed pane list is not an empty one: never call every lane vanished.
   let panes: SessionInfo[] | null = null;
   try {

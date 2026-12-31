@@ -162,6 +162,16 @@ test("a lanes path that cannot be listed is named and the rest of boot still run
   expect(result.exitCode).toBe(1);
 });
 
+test("boot names the paused lanes, and says nothing when there are none", async () => {
+  const deps = bootDeps(newWorld(), async () => ({ userId: "U_FIXTURE", teamId: "T_FIXTURE" }));
+  await deps.registry.write(lane("busy"));
+  expect((await bootCheck(deps)).lines.join("\n")).not.toContain("PAUSED");
+  for (const key of ["b", "a"]) await deps.registry.write(lane(key, "paused"));
+  expect((await bootCheck(deps)).lines).toContain(
+    "PAUSED a b (dori restore --paused opens a herdr lane without an agent, dori resume ends the pause)",
+  );
+});
+
 test("a verified-done lane whose pane is gone is not flagged VANISHED", async () => {
   // Given a verified-done lane and a working lane, both on panes that no longer exist.
   const world = newWorld();

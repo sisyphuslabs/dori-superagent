@@ -27,6 +27,8 @@ export type Probe = {
   readonly title?: string;
   readonly cwd?: string;
   readonly shellInFront: boolean;
+  /** The agent waits between turns while child tasks run: text may be sent to it, but ending it cuts them off. */
+  readonly childTasks?: boolean;
   readonly foreground?: readonly ForegroundProcess[];
   /** The agent's goal status read from the agent itself (omo-host: `active`, `paused`, ..., `none`); undefined = read the screen. */
   readonly goal?: string;

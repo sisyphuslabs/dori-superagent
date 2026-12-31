@@ -24,6 +24,20 @@ test("the session id is read from --session, then a child's environment, then th
     { pid: 11, ppid: 10, cmd: "omo --session 01a0e129-23ce-7329-bbd1-fc0c1e7a6b8b" },
   ];
   expect((await resolveSession(P1, "/repo", flagged, { run: fake({}), sessionsDir: "/s" })).via).toBe("argv");
+  // herdr gives the path of the file; a path in the text after a bare id is only talked about.
+  const A = "01a0e129-23ce-7329-bbd1-fc0c1e7a6b8b";
+  const B = "01a11440-ee81-7f90-b2ed-dcc7d51a0adf";
+  const lines = {
+    [B]: `/my work/s/2026-01-01T12-00-02-113Z_${B}.jsonl`,
+    [A]: `${A} compare /s/2026-01-01T12-00-02-113Z_${B}.jsonl`,
+  };
+  for (const [id, args] of Object.entries(lines)) {
+    const omo = [
+      { pid: 10, ppid: 1, cmd: "zsh" },
+      { pid: 11, ppid: 10, cmd: `omo --session ${args}` },
+    ];
+    expect((await resolveSession(P1, "/repo", omo, { run: fake({}), sessionsDir: "/s" })).id).toBe(id);
+  }
   expect(
     (
       await resolveSession(P1, "/repo", table, {
