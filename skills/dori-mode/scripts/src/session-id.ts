@@ -16,7 +16,8 @@ const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
 const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{36})\.jsonl$/;
 const START_WINDOW_MS = 180_000;
 
-export const PS_ARGV = ["ps", "-A", "-o", "pid=,ppid=,command="] as const;
+/** `-ww`: with COLUMNS in the environment, Linux ps cuts each command line there even when its output is a pipe. */
+export const PS_ARGV = ["ps", "-A", "-ww", "-o", "pid=,ppid=,command="] as const;
 
 export const parseProcs = (out: string): Proc[] =>
   out.split("\n").flatMap((line) => {
@@ -88,7 +89,9 @@ export const resolveSession = async (
     const hit = ENV_ID.exec(env.out);
     if (hit?.[1]) return { id: hit[1], via: "child-env", pid: agent.pid };
   }
-  const started = Date.parse((await deps.run(["ps", "-o", "lstart=", "-p", String(agent.pid)])).out);
+  // ps writes the date in the caller's language, and Date.parse reads only the English one.
+  const lstart = await deps.run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", String(agent.pid)]);
+  const started = Date.parse(lstart.out);
   if (Number.isNaN(started)) return { id: "", via: "none", pid: agent.pid };
   const list =
     deps.listDir ??
