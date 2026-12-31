@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { runtimesFor } from "../src/run.ts";
-import { resolveSession } from "../src/session-id.ts";
+import { type Runner, runtimesFor } from "../src/run.ts";
+import { procTable, resolveSession } from "../src/session-id.ts";
 import { hcAnswer, hcTerm } from "./hc-runner.ts";
 
 const P1 = { runtime: "herdr", id: "w:p1" } as const;
@@ -42,6 +42,22 @@ test("the session id is read from --session, then a child's environment, then th
     listDir,
   });
   expect(byStart).toEqual({ id: "01a11440-ee81-7f90-b2ed-dcc7d51a0adf", via: "start-time", pid: 11 });
+});
+
+test("a long command line is read whole when COLUMNS is in the environment", async () => {
+  const last = "01a0e129-23ce-7329-bbd1-fc0c1e7a6b8b";
+  const agent = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1e6)", "x".repeat(200), last]);
+  const narrow: Runner = async (argv) => {
+    const p = Bun.spawn([...argv], { env: { ...process.env, COLUMNS: "80" } });
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    return { code, out, err: "" };
+  };
+  try {
+    expect((await procTable(narrow)).find((p) => p.pid === agent.pid)?.cmd).toEndWith(last);
+  } finally {
+    agent.kill();
+    await agent.exited;
+  }
 });
 
 test("an agent run directly as the session's program is the root itself, found on hc as on herdr", async () => {
