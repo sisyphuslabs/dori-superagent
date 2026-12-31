@@ -8,6 +8,8 @@ import { configPath } from "./config.ts";
 
 /** The token file a launcher finds next to its config when DORI_SLACK_TOKEN_FILE is not set. */
 export const TOKEN_FILE_NAME = "slack-token";
+const TOKEN_FILE = { name: "DORI_SLACK_TOKEN_FILE", own: TOKEN_FILE_NAME } as const;
+const COOKIE_FILE = { name: "DORI_SLACK_COOKIE_FILE", own: "slack-cookie" } as const;
 /** Set to 1 to let a launcher hand its lanes a DORI_SLACK_TOKEN_FILE outside its own home (its config's directory). */
 export const OUTSIDE_HOME_FLAG = "DORI_SLACK_TOKEN_FILE_OUTSIDE_HOME";
 /** What boot prints next to a token file it read on Windows, where the file's NTFS ACL is not checked. */
@@ -26,7 +28,7 @@ type Uid = number | undefined;
  * and owner-only (no group or other bits). The mode and owner are POSIX checks: on Windows stat reports 0666 or 0444 and
  * no uid, so there the NTFS ACL is the owner's job and boot says so (WIN32_ACL_NOTICE).
  */
-const readTokenFile = (path: string, platform: string, uid: Uid): string => {
+const readTokenFile = (path: string, platform: string, uid: Uid, name = "DORI_SLACK_TOKEN_FILE"): string => {
   // `path` is already resolved (see tokenFileToRead). POSIX opens it as-is with O_NOFOLLOW, so a link put at that name
   // after it was resolved is refused, never followed.
   const posix = platform !== "win32";
@@ -34,26 +36,26 @@ const readTokenFile = (path: string, platform: string, uid: Uid): string => {
   try {
     fd = openSync(path, constants.O_RDONLY | (posix ? constants.O_NONBLOCK | constants.O_NOFOLLOW : 0));
   } catch {
-    throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} cannot be read`);
+    throw new TokenFileError(`${name} ${path} cannot be read`);
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} is not a regular file`);
+    if (!st.isFile()) throw new TokenFileError(`${name} ${path} is not a regular file`);
     if (platform !== "win32") {
       if (uid !== undefined && st.uid !== uid)
-        throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} is owned by uid ${st.uid}, not by this user (${uid})`);
+        throw new TokenFileError(`${name} ${path} is owned by uid ${st.uid}, not by this user (${uid})`);
       if ((st.mode & 0o077) !== 0)
         throw new TokenFileError(
-          `DORI_SLACK_TOKEN_FILE ${path} is open to group or others (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`,
+          `${name} ${path} is open to group or others (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`,
         );
     }
     let value: string;
     try {
       value = readFileSync(fd, "utf8").trim();
     } catch {
-      throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} cannot be read`);
+      throw new TokenFileError(`${name} ${path} cannot be read`);
     }
-    if (!value) throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} is empty`);
+    if (!value) throw new TokenFileError(`${name} ${path} is empty`);
     return value;
   } finally {
     closeSync(fd);
@@ -74,6 +76,18 @@ export const slackToken = (
   if (token) return token;
   const path = tokenFileToRead(env, configFile);
   return path ? readTokenFile(path, platform, uid) : undefined;
+};
+
+/** The `d` cookie of a user token: DORI_SLACK_COOKIE, else the owner-only file DORI_SLACK_COOKIE_FILE names. */
+export const slackCookie = (
+  env: Env = process.env,
+  platform: string = process.platform,
+  uid: Uid = process.getuid?.(),
+  configFile: string = configPath(),
+): string | undefined => {
+  if (env["DORI_SLACK_COOKIE"]) return env["DORI_SLACK_COOKIE"];
+  const path = homeTokenFile(env, configFile, COOKIE_FILE);
+  return path ? readTokenFile(path, platform, uid, COOKIE_FILE.name) : undefined;
 };
 
 /** Set by launch beside DORI_SLACK_TOKEN_FILE to the same string: the path a lane gets is already resolved. */
@@ -147,8 +161,12 @@ const inside = (dir: string, path: string): boolean => {
  * DORI_SLACK_TOKEN_FILE_OUTSIDE_HOME=1 says it is meant: it is most likely inherited from another home's core (#200, one
  * variable over). Launch checks it before handing the path to a lane, and boot before it authenticates with it.
  */
-export const homeTokenFile = (env: Env, configFile: string): string | undefined => {
-  const named = env["DORI_SLACK_TOKEN_FILE"];
+export const homeTokenFile = (
+  env: Env,
+  configFile: string,
+  { name, own }: { readonly name: string; readonly own: string } = TOKEN_FILE,
+): string | undefined => {
+  const named = env[name];
   if (!named) return undefined;
   const home = homeOf(configFile);
   // Resolved once: the string checked is the string the lane gets, so a link swapped later is never followed.
@@ -156,13 +174,13 @@ export const homeTokenFile = (env: Env, configFile: string): string | undefined 
   const file = real(isAbsolute(named) ? named : `${process.cwd()}${sep}${named}`);
   // A missing file is passed only at the home's own slack-token, which the owner sets up; any other name that does not
   // exist yet is refused, since a link later put at that name is what the lane would follow.
-  if (!existsSync(file) && file !== join(home, TOKEN_FILE_NAME))
+  if (!existsSync(file) && file !== join(home, own))
     throw new TokenFileError(
-      `DORI_SLACK_TOKEN_FILE ${file} does not exist; only this home's own ${TOKEN_FILE_NAME} may be named before it exists`,
+      `${name} ${file} does not exist; only this home's own ${own} may be named before it exists`,
     );
   if (inside(home, file) || env[OUTSIDE_HOME_FLAG] === "1") return file;
   throw new TokenFileError(
-    `DORI_SLACK_TOKEN_FILE ${file} is outside this home (${home}), so it may be another home's; set ${OUTSIDE_HOME_FLAG}=1 if it is meant`,
+    `${name} ${file} is outside this home (${home}), so it may be another home's; set ${OUTSIDE_HOME_FLAG}=1 if it is meant`,
   );
 };
 

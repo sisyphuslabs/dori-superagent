@@ -1,0 +1,18 @@
+[
+  {
+    "name": "dori.weekly",
+    "run": ["/bin/bash", "~/.dori/jobs/weekly.sh"],
+    "when": {
+      "at": ["Mon 06:00"]
+    },
+    "cwd": "~/.dori/jobs",
+    "nice": 10
+  },
+  {
+    "name": "dori.queue",
+    "run": ["/bin/bash", "~/.dori/jobs/drain.sh"],
+    "when": {
+      "queue": ["~/.dori/jobs/queue"]
+    }
+  }
+]

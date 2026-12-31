@@ -1,6 +1,7 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { oneLine } from "./one-line.ts";
 import { LANE_KEY } from "./registry.ts";
 
 export type ReportKind = "milestone" | "blocker" | "question" | "halted" | "done";
@@ -64,10 +65,7 @@ export const reportState = (kind: ReportKind): ProgressState => {
 // The printed line goes to terminals, so escape sequences and other control characters are dropped from it (a CR or
 // newline becomes one space); the journal keeps the raw text.
 export const reportLine = (report: Report): string =>
-  `[REPORT] ${report.key} | ${report.kind} | ${Bun.stripANSI(report.text)
-    .replace(/\s*[\r\n]+\s*/g, " ")
-    // eslint-disable-next-line no-control-regex -- the pattern deliberately matches control characters to reject or strip them
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")}`;
+  `[REPORT] ${report.key} | ${report.kind} | ${oneLine(report.text)}`;
 
 export const parseEvent = (line: string, key: string): LaneEvent => {
   const value: unknown = JSON.parse(line);

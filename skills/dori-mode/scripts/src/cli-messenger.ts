@@ -1,7 +1,8 @@
 import { appendFileSync } from "node:fs";
 /** dori send, presence, inbound and transcribe: the messengers. */
-import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
+import { type Command, die, envSlackCookie, envSlackToken, every, slackAuth } from "./cli-context.ts";
 import { deliver } from "./cli-memory.ts";
+import { appendLines, print } from "./one-line.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
@@ -74,8 +75,8 @@ const presence: Command = async ({ key }) => {
     const auth = {
       token: envSlackToken() ?? die(NO_SLACK_TOKEN),
       cookie:
-        process.env["DORI_SLACK_COOKIE"] ??
-        die("DORI_SLACK_COOKIE is not set (user-token presence needs the d cookie)"),
+        envSlackCookie() ??
+        die("neither DORI_SLACK_COOKIE nor DORI_SLACK_COOKIE_FILE is set (user-token presence needs the d cookie)"),
     };
     const p = slackPresence(
       new Slack(fetchHttp, realClock, auth),
@@ -138,7 +139,7 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
       ...(topicId !== undefined ? { topicId } : {}),
     },
     minutes,
-    (i) => console.log(formatTelegramInbound(i)),
+    (i) => print(formatTelegramInbound(i)),
     (m) => console.log(`WARN ${m}`.slice(0, 300)),
   );
 };
@@ -165,11 +166,16 @@ const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
     }
   console.log("INBOUND_READY slack");
   await every(minutes, async () => {
+    let mark = async (): Promise<void> => {};
+    const afterPrint = (m: typeof mark): void => {
+      mark = m;
+    };
     writeInbound(
-      await pollSlackInbound(slack, ledger, { ...self, warn }),
-      (line) => console.log(line),
-      restTo ? (text) => appendFileSync(restTo, text) : undefined,
+      await pollSlackInbound(slack, ledger, { ...self, warn, afterPrint }),
+      print,
+      restTo ? (text) => appendLines(restTo, text) : undefined,
     );
+    await mark();
   });
 };
 

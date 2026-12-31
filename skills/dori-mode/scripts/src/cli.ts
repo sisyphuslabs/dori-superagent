@@ -4,13 +4,16 @@ import { parseArgs } from "node:util";
 import { type Command, die, makeCli } from "./cli-context.ts";
 import { journalCommands, journalErrors } from "./cli-journal.ts";
 import { laneCommands } from "./cli-lanes.ts";
+import { leadWake } from "./cli-lead-wake.ts";
 import { memory } from "./cli-memory.ts";
 import { messengerCommands, messengerErrors } from "./cli-messenger.ts";
 import { opsCommands } from "./cli-ops.ts";
+import { service } from "./cli-service.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
 import { LaunchError } from "./launch.ts";
+import { crash, foldOutput } from "./one-line.ts";
 import { Registry } from "./registry.ts";
 import { realClock, run } from "./run.ts";
 
@@ -52,7 +55,12 @@ const USAGE = `dori <command> [options]
                                        close now (Done signals must read back live); an optional lesson never blocks it
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status
+  service install | uninstall | status run the services of services.json under launchd or systemd, and say which are down
+  service render --target launchd|systemd --out DIR [--home DIR]
+                                       write the files only; starts nothing
   watch                                long-running: emits LANE_* lines every 30 s
+  lead-wake                            long-running, for the lead: every new line the watchers wrote to <stateDir>/wake/*.log,
+                                       from where the last lead stopped
   freshness [--loop MIN]               nudge silent lanes, post their last report via hooks.threadReply
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts
@@ -67,11 +75,14 @@ const USAGE = `dori <command> [options]
                                        slack --rest-to FILE: stdout keeps DMs and mention counts, thread replies go to FILE
                                        the Dori posted in (any helper), DMs and channels with unread mentions`;
 
+const [command = "", ...rest] = process.argv.slice(2);
+/** What runs on, and the lead reads line by line. */
+const watcher = ["watch", "freshness", "dead-panes", "guard", "inbound", "presence", "lead-wake"].includes(command);
+if (watcher) foldOutput();
 const config = await loadConfig().catch((e: unknown) =>
   e instanceof ConfigError ? die(e.message) : Promise.reject(e),
 );
 const deps: FlowDeps = { run, clock: realClock, registry: new Registry(config.stateDir), config };
-const [command = "", ...rest] = process.argv.slice(2);
 
 const flags = parseArgs({
   args: rest,
@@ -114,11 +125,16 @@ const flags = parseArgs({
     draft: { type: "string" },
     "if-changed": { type: "string" },
     open: { type: "boolean" },
+    target: { type: "string" },
+    out: { type: "string" },
+    home: { type: "string" },
   },
 });
 
 const commands: Readonly<Record<string, Command>> = {
   memory,
+  service,
+  "lead-wake": leadWake,
   ...journalCommands,
   ...laneCommands,
   ...opsCommands,
@@ -147,5 +163,6 @@ try {
     [...messengerErrors, ...journalErrors].some((type) => e instanceof type)
   )
     die((e as Error).message);
+  if (watcher) crash(e);
   throw e;
 }

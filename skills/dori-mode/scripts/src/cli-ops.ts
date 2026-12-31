@@ -2,7 +2,7 @@
 import { totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { bootCheck, envSlackCheck } from "./boot.ts";
-import { type Command, die, every, slackAuth } from "./cli-context.ts";
+import { type Command, die, every } from "./cli-context.ts";
 import { deadPaneTick, newDeadPaneState } from "./dead-panes.ts";
 import { watchTick } from "./done-flow.ts";
 import { freshnessTick } from "./freshness.ts";
@@ -21,6 +21,7 @@ import { Slack } from "./messenger/slack.ts";
 import { Reports } from "./reports.ts";
 import { canLaunch } from "./routing.ts";
 import { realClock, run } from "./run.ts";
+import { slackCookie } from "./slack-token.ts";
 import { syncRegistry } from "./sync.ts";
 import { formatVerifyPr, verifyPr } from "./verify-pr.ts";
 import { Worklog } from "./worklog.ts";
@@ -43,8 +44,11 @@ const boot: Command = async ({ deps, config }) => {
     ...deps,
     reports: new Reports(config.stateDir),
     worklog: new Worklog(config.stateDir),
-    // A bad token file is a failed boot line, not an exit: boot is the read-only report a fresh lead depends on.
-    slack: envSlackCheck((token) => new Slack(fetchHttp, realClock, slackAuth(token))),
+    // A bad token or cookie file is a failed boot line, not an exit: boot is the read-only report a fresh lead depends on.
+    slack: envSlackCheck((token) => {
+      const cookie = slackCookie();
+      return new Slack(fetchHttp, realClock, { token, ...(cookie === undefined ? {} : { cookie }) });
+    }),
     monitorDirs: sessionDirs.flatMap((dir) => (dir ? [join(dir, "extensions", "terminal")] : [])),
   });
   for (const line of r.lines) console.log(line);

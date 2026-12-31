@@ -100,6 +100,7 @@ Use `dori catalog` to list commands and `dori catalog <command>` for one command
 |---|---|
 | `dori launch` / `dori adopt` | open a lane in a new tab, or register one already running |
 | `dori sync [--write]` | rebuild the registry from live panes, report drift |
+| `dori service install` / `status` | run the services of `services.json` under launchd or systemd, and say which are down |
 | `dori boot` | after a restart or compaction: vanished panes, drift count, workspace-filter mismatch, lane journals, open worklog items, watches left on finished lanes; read-only, non-zero exit on drift or a config warning |
 | `dori report` | a lane records a milestone, blocker, question, halt or done in its `reports.jsonl` and prints the `[REPORT]` line |
 | `dori checkpoint` / `dori checkpoints` | a lane records each completed step and its remote receipts once, and reads them back on resume |
@@ -110,7 +111,8 @@ Use `dori catalog` to list commands and `dori catalog <command>` for one command
 | `dori worklog find <literal>` | return matching titles and a revision for the entire matching set. |
 | `dori worklog show <id> [--if-changed REV]` | read one open or closed item and its revision. Pass that revision again to omit unchanged content. This checks the recorded item only. Verify its external source separately. |
 | `dori pause` / `dori resume` | the owner said wait: no nudges, goal paused, running turn stopped; and back |
-| `dori watch` | the 5-minute auto-close watcher (run it as a persistent monitor) |
+| `dori watch` | the 5-minute auto-close watcher (run it as a service or a persistent monitor) |
+| `dori lead-wake` | your one monitor when the watchers run as services: their new lines, from where the last lead stopped |
 | `dori freshness` | nudge silent lanes, post their last report to their thread; block lanes at their wall, token or cost ceiling; flag hung calls |
 | `dori dead-panes` | report agent panes that stopped |
 | `dori guard` | host load, memory, disk and pane-count alerts |

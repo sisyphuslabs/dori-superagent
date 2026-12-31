@@ -1,3 +1,4 @@
+import { oneLine, quoted } from "../one-line.ts";
 import type { TgInbound } from "./telegram-inbound.ts";
 
 /**
@@ -6,5 +7,7 @@ import type { TgInbound } from "./telegram-inbound.ts";
  * Telegram gave no message_id, so the fields after it never shift.
  */
 export const formatTelegramInbound = (i: TgInbound): string =>
-  `INBOUND ${i.kind === "edit" ? "edit:" : ""}${i.source} ${i.chat} ${i.thread ?? "-"} ${i.updateId} mid=${i.messageId ?? "-"} ${i.from} ${JSON.stringify(i.text ?? "")}` +
-  (i.media === undefined ? "" : ` file=${i.media.kind}:${i.media.fileId}`);
+  oneLine(
+    `INBOUND ${i.kind === "edit" ? "edit:" : ""}${i.source} ${i.chat} ${i.thread ?? "-"} ${i.updateId} mid=${i.messageId ?? "-"} ${i.from} ${quoted(i.text ?? "")}` +
+      (i.media === undefined ? "" : ` file=${i.media.kind}:${i.media.fileId}`),
+  );

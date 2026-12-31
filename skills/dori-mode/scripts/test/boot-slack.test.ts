@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, realpathSync, statSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { bootCheck, envSlackCheck, slackAuthCheck } from "../src/boot.ts";
 import { Slack } from "../src/messenger/slack.ts";
-import { WIN32_ACL_NOTICE } from "../src/slack-token.ts";
+import { slackCookie, WIN32_ACL_NOTICE } from "../src/slack-token.ts";
 import { Reports } from "../src/reports.ts";
 import { Worklog } from "../src/worklog.ts";
 import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
@@ -64,6 +64,20 @@ test("the Slack step reads auth.test through the client and fails when it return
   expect(bad.lines).toContain("SLACK auth failed");
   expect(bad.exitCode).toBe(1);
   expect(await slackAuthCheck(null)()).toBeNull();
+});
+
+test("the user's cookie comes from its own owner-only file, checked like the token file", () => {
+  const config = join(state.dir, "config.json");
+  const file = join(state.dir, "slack-cookie");
+  const read = (env: Record<string, string>) => slackCookie(env, "linux", process.getuid?.(), config);
+  writeFileSync(file, "xoxd-FIXTURE\n");
+  chmodSync(file, 0o644);
+  expect(() => read({ DORI_SLACK_COOKIE_FILE: file })).toThrow("DORI_SLACK_COOKIE_FILE");
+  chmodSync(file, 0o600);
+  expect(read({ DORI_SLACK_COOKIE_FILE: file })).toBe("xoxd-FIXTURE");
+  expect(read({ DORI_SLACK_COOKIE_FILE: file, DORI_SLACK_COOKIE: "set" })).toBe("set");
+  expect(read({})).toBeUndefined();
+  expect(() => read({ DORI_SLACK_COOKIE_FILE: "/etc/hosts" })).toThrow("outside this home");
 });
 
 test("a bad token file is a failed SLACK token-file line and boot still runs its other checks", async () => {
@@ -154,4 +168,28 @@ test("Slack runs after the local checks and a stalled auth.test ends at the dead
   expect(result.lines).toContain("SLACK auth.test timed out after 20 ms");
   expect(result.lines.at(-1)).toBe("BOOT incomplete read-only; nothing restarted, written or stopped");
   expect(result.exitCode).toBe(1);
+});
+
+test("dori boot with a bad cookie file says so and still prints the rest", async () => {
+  const file = join(state.dir, "slack-cookie");
+  writeFileSync(file, "xoxd-FIXTURE_SECRET\n");
+  chmodSync(file, 0o644);
+  writeFileSync(join(state.dir, "config.json"), JSON.stringify({ stateDir: state.dir }));
+  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli.ts"), "boot"], {
+    env: {
+      PATH: process.env["PATH"],
+      HOME: state.dir,
+      DORI_CONFIG: join(state.dir, "config.json"),
+      DORI_SLACK_TOKEN: "xoxp-FIXTURE",
+      DORI_SLACK_COOKIE_FILE: file,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  expect(await proc.exited).toBe(1);
+  expect(out).toContain("DORI_SLACK_COOKIE_FILE");
+  expect(out).toContain("RUNTIME ");
+  expect(out).toContain("BOOT incomplete");
+  expect(out + err).not.toContain("FIXTURE_SECRET");
 });

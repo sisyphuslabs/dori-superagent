@@ -85,6 +85,23 @@ Prints `key | thread | pane | session | status` for every open lane and every un
 ### `dori report <key> --kind milestone|blocker|question|halted|done --text TEXT`
 Run by a lane. Appends one record to `<stateDir>/lanes/<key>/reports.jsonl` and prints the `[REPORT] <key> | <kind> | <text>` line the lane then sends to the lead pane. Each record is a single append, so the lane and the lead can write at the same time without losing one. The last record is the lane's progress state: `milestone` is running, `blocker` and `question` blocked (a question waits on the owner's answer), `halted` halted, `done` done. The screen grammar takes the same five kinds. Text stays data: newlines are folded into the printed line, never into the journal. A corrupt journal is an error with its line number, never an empty state. Lanes opened by `dori launch` are told to report this way and are marked `reportProtocol: "jsonl-v1"`; launch starts their journal with a `running` activity record, which is not a report and is never posted.
 
+### `dori service install | uninstall | status` / `render --target launchd|systemd --out DIR [--home DIR]`
+Runs the services of `services.json` (beside `config.json`; `services.example.json` shows one) under the machine's own supervisor: launchd agents on macOS, systemd user units on Linux. One table serves both. Each entry has a `name`, the `run` arguments (no shell; the first is an absolute or `~/` path) and a `when`:
+
+| `when` | Runs |
+|---|---|
+| `"always"` | kept alive; started again `restartSec` (10) seconds after it ends |
+| `"login"` | once at login, or at boot on Linux with lingering on |
+| `{"every": 300}` | every 300 seconds; systemd also runs it once at the install |
+| `{"at": ["06:00", "Mon 05:10"]}` | at these times, in the machine's zone; under systemd in the zone of `env.TZ` when it is set, which launchd cannot do and refuses. systemd runs a missed one at the next boot, and one that a changed or reinstalled schedule counts as missed at once; launchd after a sleep |
+| `{"queue": ["~/jobs/queue"]}` | when the folder is not empty; the job empties it |
+
+Optional: `alsoAtLogin` (a job that also runs once at login), `only` (`"darwin"` or `"linux"`), `cwd`, `env`, `out` and `err` (log files; without them the system's log), `nice`, `lowIo`, `keepChildren` (what it started outlives it), and for launchd `processType` and `session`. `~` is the home of the machine. A supervisor starts a program with almost no environment: give `dori` an `env.PATH` that finds `bun`, the runtime and the agent, as the example does. An unknown setting or a wrong value stops with the entry's name.
+
+`install` makes the machine match the table: it writes what changed, restarts only that, and stops and removes what left the table. Running it again changes nothing. It touches only files written from the same table; a file of the same name from someone else, another Dori home included, stops it before any change. On Linux it says when lingering is off, since services then end at logout. An install that failed part way is finished by the next one, which leaves alone what was already applied.
+
+`status` prints `UP` or `DOWN` for each entry with its last exit and restart count, and `LEFT` for a file whose entry is gone; it exits 1 unless all are up. `render` only writes the files.
+
 ### `dori boot`
 Run by the lead after a restart or a compaction, before it trusts what it remembers. It is read-only: it writes no registry record, relaunches nothing and stops no watch. It prints:
 - `RUNTIME <kind> (from <source>)` first: the runtime new lanes open on and why (`env`, `config`, `detect:HC_TERMINAL_ID`, `detect:HERDR_PANE_ID`, `detect:path`). `RUNTIME unavailable: <fix>` when none can be chosen, and boot then exits non-zero.
@@ -140,6 +157,13 @@ Both print `PAUSED` / `RESUMED` and exit 0 on success. A lane in any other state
 ### `dori watch`
 Runs forever. Every 30 seconds it prints each new claim once (`LANE_DONE_CLAIMED`). Claims older than `closeAfterMin` are settled: unpushed or uncommitted work and failing signals turn into objections (`LANE_NOT_DONE`); otherwise the lane is closed (`LANE_CLOSED`). The deadline lives in the registry, so a restart picks up where it left off.
 
+Every long-running command (`watch`, `freshness`, `dead-panes`, `guard`, `inbound`, `presence`, `lead-wake`) prints one line for one event: line breaks and control characters in what a lane, a tool or a message says become spaces. A message keeps them as escapes in its quotes.
+
+### `dori lead-wake`
+Runs for as long as the lead's session does, as its one monitor when the watchers run as services. Every second it prints the new lines of every `<stateDir>/wake/*.log` (messages only from `inbound*.log` and `slack-rest.log`, errors from `*.err.log` as `ERR <name>`), DMs and mentions first, from where the last lead stopped. The place is kept in `wake/lead.json` and moves one second after the lines were printed, so a lead that dies in between gets them again. A Slack message that the inbound wrote twice is printed once. A newer `dori lead-wake` takes over and ends the older one. It ends with the lead, also behind a pipe. Once a minute it looks at the services of `services.json` and prints `SERVICES_DOWN <names>` when that changes, and `SERVICES_UP` when all are back.
+
+The files are not rotated. To cut one, empty it (`: > FILE`) while `lead-wake` runs and has nothing left to print.
+
 ### `dori freshness [--loop MIN]`
 For working lanes that have gone quiet: a nudge in the pane after `nudgeAfterMin`, then the lane's last `[REPORT]` line posted to its thread after `postAfterMin`, with home paths and pane ids scrubbed. Each happens once per silence. The line is posted only once it is still the last `[REPORT]` line on the next tick (`PENDING-REPORT` the first time) and differs from the line posted last time (`STALE-REPORT` otherwise). A `[REPORT]` line counts when it starts the row or is a whole quoted element of an argv array, the shape lanes send it in (`["herdr", "pane", "run", "<lead pane>", "[REPORT] key | kind | text"]`, or `["hc", "send", "<lead terminal>", "--", "[REPORT] key | kind | text"]` on hc). Prose that quotes the grammar mid-sentence, and a report whose text is one unfilled placeholder, are not reports. A held-back outcome is printed once per change, not on every tick. A nudge reports its delivery as `delivered` (the agent status moved to working) or `unconfirmed`.
 
@@ -163,7 +187,7 @@ Prints `HOST_GUARD ALERT <reasons>` when load, free memory, free disk or the pan
 Prints `CAN_LAUNCH` and exits 0 when the host has room for another lane. Otherwise it prints `HOLD <reasons>` and exits 4. The reasons come from the guard's memory, disk and pane-count thresholds. CPU load alone never holds a launch, because it moves too fast to plan around.
 
 ### `dori send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]`
-Posts a message, or edits one with `--edit`. Tokens come from `DORI_SLACK_TOKEN`, or when that is unset or empty from the file `DORI_SLACK_TOKEN_FILE` names (plus `DORI_SLACK_COOKIE` for a user token). The file must be a regular file you own and owner-only (`chmod 600`), checked and read through one open descriptor; a file open to group or others, owned by someone else, not a regular file (a FIFO never blocks the read), missing or empty is refused. Windows has no mode bits or uid to check, so there the file's ACL is the owner's to set, and `dori boot` prints `SLACK token-file: the token file's NTFS ACL is not checked on Windows; ...` as a reminder. Other tokens come from `DORI_TELEGRAM_TOKEN` or `DORI_DISCORD_TOKEN`. Text containing `$(` is refused, since it can only come from a shell string. Rate limits are retried with the server's wait time; other errors fail at once.
+Posts a message, or edits one with `--edit`. Tokens come from `DORI_SLACK_TOKEN`, or when that is unset or empty from the file `DORI_SLACK_TOKEN_FILE` names (plus `DORI_SLACK_COOKIE`, or the file `DORI_SLACK_COOKIE_FILE` names, for a user token). The file must be a regular file you own and owner-only (`chmod 600`), checked and read through one open descriptor; a file open to group or others, owned by someone else, not a regular file (a FIFO never blocks the read), missing or empty is refused. Windows has no mode bits or uid to check, so there the file's ACL is the owner's to set, and `dori boot` prints `SLACK token-file: the token file's NTFS ACL is not checked on Windows; ...` as a reminder. Other tokens come from `DORI_TELEGRAM_TOKEN` or `DORI_DISCORD_TOKEN`. Text containing `$(` is refused, since it can only come from a shell string. Rate limits are retried with the server's wait time; other errors fail at once.
 
 ### `dori presence <slack|discord>`
 Keeps the account shown as online until stopped.
@@ -172,7 +196,7 @@ Keeps the account shown as online until stopped.
 - Run one instance per account. Two writers flip each other's presence.
 
 ### `dori inbound slack [--loop MIN]`
-For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds.
+For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds. A reply is marked read after it is printed, so a process that ends in between prints it once more after a restart. A followed thread Slack no longer has (`thread_not_found`) is dropped from `<stateDir>/slack-threads.json`, and one this token cannot read is skipped; each says so once as a `WARN` line, which an `^INBOUND` filter hides.
 
 Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from three places, each message once:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);

@@ -4,16 +4,25 @@ import type { FlowDeps } from "./done-flow.ts";
 import type { SlackAuth } from "./messenger/slack.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
-import { slackToken } from "./slack-token.ts";
+import { slackCookie, slackToken } from "./slack-token.ts";
 
 export const die = (message: string, code = 1): never => {
   console.error(message);
   process.exit(code);
 };
 
+/** The cookie from DORI_SLACK_COOKIE or the file DORI_SLACK_COOKIE_FILE names; a bad file is refused. */
+export const envSlackCookie = (): string | undefined => {
+  try {
+    return slackCookie();
+  } catch (e) {
+    return die(e instanceof Error ? e.message : String(e));
+  }
+};
+
 /** Slack credentials from the environment; the cookie is optional. */
 export const slackAuth = (token: string): SlackAuth => {
-  const cookie = process.env["DORI_SLACK_COOKIE"];
+  const cookie = envSlackCookie();
   return { token, ...(cookie !== undefined ? { cookie } : {}) };
 };
 
