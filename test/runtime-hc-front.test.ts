@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { terminal } from "./fake-hc.ts";
 import { rig, T1 } from "./hc-rig.ts";
 
-// #209: hc reported a status but no `foreground`. The terminal's root process is pid 900 (terminal()'s default); the
-// rows are `ps -A -ww -o pid=,pgid=,tpgid=,tty=,args=` output in the shape macOS printed for the e2e fixture.
+// #209: hc reported a status but no `foreground`. The rows are `ps -A -ww -o pid=,pgid=,tpgid=,tty=,args=` output in the
+// shape macOS printed for the e2e fixture, where the terminal's root process was pid 900. It stands for a pid above the
+// highest that Linux gives, so the real /proc never answers for it.
+const ROOT = 4_194_305;
 const FIXTURE = 'sh -c . "$0" /w/test/fixtures/fake-agent-7501.sh';
-const table = (...rows: string[]): string => `${rows.join("\n")}\n`;
-const absent = (app = "fake") => terminal({ foreground: null, status: { state: "idle", app } });
+const table = (...rows: string[]): string => `${rows.join("\n").replace(/\b900\b/g, String(ROOT))}\n`;
+const absent = (app = "fake") => terminal({ pid: ROOT, foreground: null, status: { state: "idle", app } });
 
 const shown = (ps: string | undefined, app = "fake") => {
   const r = rig({ t1: absent(app) });
@@ -90,12 +92,12 @@ describe("hc foreground missing: the OS process table must show the agent in fro
   test("the probe carries the group it read", async () => {
     const { rt } = shown(table("  900   900   950 ttys010  /bin/zsh", `  950   950   950 ttys010  ${FIXTURE}`));
     const p = await rt.probe(T1);
-    expect(p).toMatchObject({ status: "idle", agent: "fake", pgid: 950, rootPid: 900, shellInFront: false });
+    expect(p).toMatchObject({ status: "idle", agent: "fake", pgid: 950, rootPid: ROOT, shellInFront: false });
     expect(p.foreground?.map((f) => f.pid)).toEqual([950]);
   });
 
   test("a foreground hc names still decides: its shell is refused whatever ps shows", async () => {
-    const { fake, rt } = rig({ t1: terminal({ foreground: { name: "zsh", argv: ["-zsh"], pid: 900 } }) });
+    const { fake, rt } = rig({ t1: terminal({ pid: ROOT, foreground: { name: "zsh", argv: ["-zsh"], pid: ROOT } }) });
     fake.knobs.ps = table("  900   900   950 ttys010  -zsh", "  950   950   950 ttys010  /usr/local/bin/omo");
     expect(await rt.deliver(T1, "x")).toEqual({ kind: "no-agent" });
     expect(fake.sent).toEqual([]);
