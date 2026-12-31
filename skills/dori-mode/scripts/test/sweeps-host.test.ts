@@ -16,6 +16,8 @@ beforeEach(() => {
 
 afterEach(() => state.done());
 
+const FLOOR = 20;
+
 const linuxHost =
   (meminfo: string | null): Runner =>
   async (argv) => {
@@ -47,6 +49,7 @@ test("the host guard alerts on low disk, clears when it recovers, and flips comp
 test("on Linux the host guard reports 0% free when MemAvailable is 0", async () => {
   const s = await sampleHost(
     linuxHost("MemTotal:       16000000 kB\nMemFree:               0 kB\nMemAvailable:          0 kB\n"),
+    FLOOR,
   );
   expect(s.memFreePct).toBe(0);
 });
@@ -54,12 +57,13 @@ test("on Linux the host guard reports 0% free when MemAvailable is 0", async () 
 test("on Linux the host guard reads free memory from /proc/meminfo when memory_pressure is missing", async () => {
   const s = await sampleHost(
     linuxHost("MemTotal:       16000000 kB\nMemFree:          200000 kB\nMemAvailable:    4000000 kB\n"),
+    FLOOR,
   );
   expect(s.memFreePct).toBe(25);
 });
 
 test("free memory is not rounded, so 27.6% does not pass as 28%", async () => {
-  const s = await sampleHost(linuxHost("MemTotal:       10000000 kB\nMemAvailable:    2760000 kB\n"));
+  const s = await sampleHost(linuxHost("MemTotal:       10000000 kB\nMemAvailable:    2760000 kB\n"), FLOOR);
   expect(s.memFreePct).toBeCloseTo(27.6, 5);
 });
 
@@ -69,28 +73,56 @@ test("heavy admission's probe ends on the memory read: no disk, swap or session 
   const s = await sampleLoadMemory(async (argv, opts) => {
     calls.push(argv.join(" "));
     return host(argv, opts);
-  });
-  expect(s).toEqual({ load1: 0.5, memFreePct: 40, loadKnown: true, memKnown: true });
+  }, FLOOR);
+  expect(s).toMatchObject({ load1: 0.5, memFreePct: 40, loadKnown: true, memKnown: true });
   expect(calls.at(-1)).toBe("cat /proc/meminfo");
   expect(calls.some((c) => c.startsWith("df") || c.includes("swapusage"))).toBe(false);
 });
 
+test("inside a memory-limited cgroup, admission counts that limit and not the machine", async () => {
+  const dir = "/sys/fs/cgroup/user@1000.service/app:1.scope";
+  const base = linuxHost("MemTotal:       100000000 kB\nMemAvailable:    90000000 kB\n");
+  const s = await sampleLoadMemory(async (argv, opts) => {
+    if (argv[1] === "/proc/self/cgroup") return { code: 0, out: "0::/user@1000.service/app:1.scope", err: "" };
+    if (argv[0] !== "grep") return base(argv, opts);
+    const out = `${dir}/memory.max:8589934592\n${dir}/memory.current:6442450944\n${dir}/memory.stat:anon 6442450944`;
+    return { code: 2, out, err: "" };
+  }, FLOOR);
+  expect(s).toMatchObject({ memFreePct: 25, memTotalGb: 8, memKnown: true });
+});
+
+test("the guard's share decides which level is reported: a roomy container does not hide an almost full machine", async () => {
+  const base = linuxHost("MemTotal:       100000000 kB\nMemAvailable:    8000000 kB\n");
+  const inBox: Runner = async (argv, opts) => {
+    if (argv[1] === "/proc/self/cgroup") return { code: 0, out: "0::/box", err: "" };
+    if (argv[0] !== "grep") return base(argv, opts);
+    return {
+      code: 0,
+      out: "/sys/fs/cgroup/box/memory.max:4294967296\n/sys/fs/cgroup/box/memory.current:1073741824",
+      err: "",
+    };
+  };
+  expect((await sampleHost(inBox, FLOOR)).memFreePct).toBeCloseTo(8, 5);
+});
+
 test("an unreadable memory value is flagged unknown for admission while the guard keeps its 100% fallback", async () => {
-  const s = await sampleLoadMemory(linuxHost(null));
+  const s = await sampleLoadMemory(linuxHost(null), FLOOR);
   expect(s).toMatchObject({ memFreePct: 100, memKnown: false, loadKnown: true });
 });
 
 test("an empty load output is unknown, not a load of 0", async () => {
   const base = linuxHost("MemTotal:       10000000 kB\nMemAvailable:    4000000 kB\n");
-  const s = await sampleLoadMemory(async (argv, opts) =>
-    argv[0] === "cat" && argv[1] === "/proc/loadavg" ? { code: 0, out: "", err: "" } : base(argv, opts),
+  const s = await sampleLoadMemory(
+    async (argv, opts) =>
+      argv[0] === "cat" && argv[1] === "/proc/loadavg" ? { code: 0, out: "", err: "" } : base(argv, opts),
+    FLOOR,
   );
   expect(s).toMatchObject({ loadKnown: false, memKnown: true });
 });
 
 test("the host guard keeps memory at 100% when neither memory_pressure nor /proc/meminfo works", async () => {
-  expect((await sampleHost(linuxHost(null))).memFreePct).toBe(100);
-  expect((await sampleHost(linuxHost("MemTotal:       16000000 kB\n"))).memFreePct).toBe(100);
+  expect((await sampleHost(linuxHost(null), FLOOR)).memFreePct).toBe(100);
+  expect((await sampleHost(linuxHost("MemTotal:       16000000 kB\n"), FLOOR)).memFreePct).toBe(100);
 });
 
 const onePolicy = (minSlots: number) => ({ minSlots, maxSlots: 1, maxLoad: 80, jobMemGb: 4, memFreeMinPct: 15 });
