@@ -3,6 +3,7 @@
 // never pushes, never closes a pane and never edits a lane record. See docs/hourly-loop.md.
 import { log } from "./backlog.ts";
 import type { Deps } from "./harness.ts";
+import { MEM_FREE_MIN_PCT } from "./host.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
 import { audit, HOUR } from "./loop-audit.ts";
@@ -14,7 +15,6 @@ import type { LoopRun } from "./store-types.ts";
 export { HOUR };
 export const REMIND_HOURS = 6;
 export const MAX_ATTEMPTS = 2;
-export const MEM_FREE_MIN_PCT = 10;
 
 export type LoopOpts = { interval?: number; maxLanes?: number; maxStarts?: number; maxLoad?: number; force?: boolean };
 
