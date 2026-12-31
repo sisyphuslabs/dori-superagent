@@ -115,14 +115,15 @@ test("dori boot reads the current session's terminal metadata from PI_SESSION_DI
     join(fileDir, "b.json"),
     JSON.stringify(manifest([{ command: "dori watch closed", monitorId: "mon_SESSIONFILE" }]).data),
   );
-  // When the real CLI runs boot with no Slack token and no herdr on PATH.
+  writeFileSync(join(home, "config.json"), JSON.stringify({ agentCommand: ["no-such-agent"] }));
+  // When the real CLI runs boot with no Slack token, and neither herdr nor the agent on PATH.
   const proc = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), "boot"], {
     env: {
       HOME: home,
       PATH: dirname(process.execPath),
       TMPDIR: state.dir,
       DORI_TELEMETRY: "0",
-      DORI_CONFIG: join(home, "none.json"),
+      DORI_CONFIG: join(home, "config.json"),
       DORI_STATE_DIR: stateDir,
       DORI_LEAD_PANE: "w9:p1",
       PI_SESSION_DIR: join(state.dir, "current"),
@@ -132,6 +133,7 @@ test("dori boot reads the current session's terminal metadata from PI_SESSION_DI
     stderr: "pipe",
   });
   const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  expect(out).toContain("MISSING no-such-agent: not on PATH, needed by lanes\n");
   // Then both directories were read, Slack was skipped, and the missing pane list makes the run incomplete.
   expect(out).toContain(
     `CLEANUP closed match=closed:command:key ownerSession=owner metadata=${join(current, "a.json")}`,

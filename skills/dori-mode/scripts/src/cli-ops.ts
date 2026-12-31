@@ -43,6 +43,7 @@ const boot: Command = async ({ deps, config }) => {
     ...deps,
     reports: new Reports(config.stateDir),
     worklog: new Worklog(config.stateDir),
+    onPath: (program) => Bun.which(program) !== null,
     // A bad token file is a failed boot line, not an exit: boot is the read-only report a fresh lead depends on.
     slack: envSlackCheck((token) => new Slack(fetchHttp, realClock, slackAuth(token))),
     monitorDirs: sessionDirs.flatMap((dir) => (dir ? [join(dir, "extensions", "terminal")] : [])),

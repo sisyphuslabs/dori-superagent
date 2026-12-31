@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bootCheck } from "../src/boot.ts";
+import type { DoriConfig } from "../src/config.ts";
 import type { Manifest, Monitor } from "../src/boot-monitors.ts";
 import type { Lane, LaneStatus } from "../src/registry.ts";
 import { Reports } from "../src/reports.ts";
@@ -62,6 +63,39 @@ test("a corrupt journal is reported for its lane and does not stop the check", a
   expect(result.lines.join("\n")).not.toContain(state.dir);
   expect(result.lines.at(-1)).toBe("BOOT incomplete read-only; nothing restarted, written or stopped");
   expect(result.exitCode).toBe(1);
+});
+
+test("a runtime or an agent that is not on PATH is named and fails the check", async () => {
+  const deps = bootDeps(newWorld());
+  const has = (...programs: string[]) => bootCheck({ ...deps, onPath: (p) => programs.includes(p) });
+  const bare = await has("herdr");
+  expect(bare.lines.filter((l) => l.startsWith("MISSING"))).toEqual(["MISSING omo: not on PATH, needed by lanes"]);
+  expect(bare.exitCode).toBe(1);
+  expect((await has("omo")).lines).toContain("MISSING herdr: not on PATH, needed by lead, loops, lanes");
+  expect((await has("omo", "herdr")).exitCode).toBe(0);
+  // The lead, the loops and the lanes may each live on another runtime: a program is named for what needs it.
+  const missing = async (config: Partial<DoriConfig>, ...programs: string[]) =>
+    (
+      await bootCheck({
+        ...deps,
+        config: { ...deps.config, agentCommand: ["my-agent"], ...config },
+        onPath: (p) => programs.includes(p),
+      })
+    ).lines.filter((l) => l.startsWith("MISSING"));
+  expect(await missing({ laneRuntime: "hc" }, "herdr", "my-agent")).toEqual([
+    "MISSING hc: not on PATH, needed by lanes",
+  ]);
+  expect(await missing({ laneRuntime: "hc" }, "hc", "my-agent")).toEqual([
+    "MISSING herdr: not on PATH, needed by lead, loops",
+  ]);
+  expect(await missing({ laneRuntime: "omo-host" }, "herdr")).toEqual(["MISSING omo: not on PATH, needed by lanes"]);
+  expect(await missing({ leadRuntime: "hc" }, "herdr", "my-agent")).toEqual([
+    "MISSING hc: not on PATH, needed by lead",
+  ]);
+  expect(await missing({ leadRuntime: "omo-host" }, "my-agent")).toEqual([
+    "MISSING omo: not on PATH, needed by lead",
+    "MISSING herdr: not on PATH, needed by loops, lanes",
+  ]);
 });
 
 test("the launch's activity record is not a report: a lane that never reported reads NO-REPORT", async () => {

@@ -11,7 +11,14 @@ repo="https://github.com/sisyphuslabs/dori-superagent.git"
 src="${DORI_SRC:-$HOME/.dori/src}"
 skills="${SKILLS_DIR:-$HOME/.agents/skills}"
 
-command -v bun >/dev/null || { echo "bun is required: https://bun.sh" >&2; exit 1; }
+# Bun's installer adds its folder to a file only interactive shells read, so ssh, systemd, cron and this pipe miss it.
+path_before="$PATH"
+bun_bin="${BUN_INSTALL:-$HOME/.bun}/bin"
+command -v bun >/dev/null || PATH="$bun_bin:$PATH"
+command -v bun >/dev/null || {
+  echo "bun is required. Install it, then run this again: curl -fsSL https://bun.sh/install | bash" >&2
+  exit 1
+}
 command -v git >/dev/null || { echo "git is required" >&2; exit 1; }
 
 # Dori's lanes run in Doriterm terminals. A machine that already has a Doriterm host keeps it, however it got there
@@ -73,8 +80,35 @@ fi
 
 (cd "$src/skills/dori-mode/scripts" && bun install --silent && bun link --silent)
 
+# The same shells miss the dori that Bun linked, and dori itself needs bun, hc and omo on PATH: this small file finds all.
+# The dori in Bun's folder does not count as found: the shell that runs this may be the only one that sees it.
+local_dori="$HOME/.local/bin/dori"
+found="$(PATH="$path_before"; command -v dori || :)"
+if [ -x "$bun_bin/dori" ] && [[ -z "$found" || "$found" == "$bun_bin/dori" || "$found" == "$local_dori" ]]; then
+  if [ ! -e "$local_dori" ] && [ ! -L "$local_dori" ] || grep -qs "^# written by dori's install.sh" "$local_dori"; then
+    mkdir -p "${local_dori%/*}"
+    printf '#!/bin/sh\n%s\nPATH="$PATH:%s:%s:%s" exec "%s" "$@"\n' "# written by dori's install.sh" \
+      "${local_dori%/*}" "$(dirname "$(command -v bun)")" "$bun_bin" "$bun_bin/dori" >"$local_dori"
+    chmod +x "$local_dori"
+    case ":$path_before:" in *":${local_dori%/*}:"*) ;; *)
+      echo "If a new shell does not find dori, add this to your shell profile: export PATH=\"\$HOME/.local/bin:\$PATH\""
+      echo "ssh commands, systemd and cron read no profile: call $local_dori there" ;;
+    esac
+  else
+    echo "$local_dori is not from this installer; leaving it alone. Dori's own command is $bun_bin/dori" >&2
+  fi
+fi
+
 mkdir -p "$HOME/.dori"
 [ -f "$HOME/.dori/config.json" ] || cp "$src/skills/dori-mode/references/config.example.json" "$HOME/.dori/config.json"
+
+missing() { ! (PATH="$PATH:$HOME/.local/bin:$bun_bin" && command -v "$1" >/dev/null); }
+if missing omo; then
+  echo "omo is missing, and every session Dori opens runs it: curl -fsSL https://get.omo.dev/install.sh | bash" >&2
+fi
+if missing gh; then
+  echo "gh is missing, and dori review, merge and verify-pr call it: https://cli.github.com" >&2
+fi
 
 echo "Installed. Skill: $skills/dori-mode  CLI: dori  Config: ~/.dori/config.json  Doriterm: $doriterm"
 echo "Next: edit ~/.dori/config.json, then tell your agent: Dori mode"

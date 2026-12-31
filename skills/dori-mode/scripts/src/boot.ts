@@ -25,6 +25,8 @@ export type BootDeps = Pick<FlowDeps, "run" | "registry" | "config" | "clock" | 
   /** null when no Slack token is configured; boot then skips the check. */
   readonly slack: SlackCheck;
   readonly monitorDirs?: readonly string[];
+  /** Whether a program is on PATH; absent = not checked. */
+  readonly onPath?: (program: string) => boolean;
   /** How long the Slack step may take; withBackoff alone can retry for minutes. */
   readonly slackDeadlineMs?: number;
 };
@@ -82,6 +84,20 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
   }
   if (deps.config.laneRuntime) lines.push(`LANE_RUNTIME ${deps.config.laneRuntime} (from config)`);
   if (deps.config.leadRuntime) lines.push(`LEAD_RUNTIME ${deps.config.leadRuntime} (from config)`);
+  // Without its runtime or its agent a session ends at a bare shell with no reason. A host lane runs omo itself.
+  const kind = rts.choice?.kind;
+  const { laneRuntime = kind, leadRuntime = kind, agentCommand } = deps.config;
+  const needs: Record<string, (string | undefined)[]> = {
+    lead: [leadRuntime === "omo-host" ? "omo" : leadRuntime],
+    loops: [kind],
+    lanes: laneRuntime === "omo-host" ? ["omo"] : [laneRuntime, agentCommand[0]],
+  };
+  for (const program of new Set(Object.values(needs).flat())) {
+    if (!program || deps.onPath?.(program) !== false) continue;
+    failed = true;
+    const who = Object.entries(needs).flatMap(([name, programs]) => (programs.includes(program) ? [name] : []));
+    lines.push(`MISSING ${shellQuote(program)}: not on PATH, needed by ${who.join(", ")}`);
+  }
   const lanes: BootLane[] = [];
   const journals: string[] = [];
   // An unreadable lane file, or a lanes path that cannot be listed, is named; the other lanes and checks still run.

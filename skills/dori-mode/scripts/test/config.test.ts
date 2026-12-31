@@ -16,7 +16,7 @@ test("the shipped example config loads, with ~ paths expanded and unset fields d
   expect(c.defaultCwd).toBe("/home/ana/code/my-project");
   expect(c.closeAfterMin).toBe(5);
   expect(c.guard.diskFreeMinGb).toBe(50);
-  expect(c.runtime).toBe("herdr");
+  expect(c.runtime).toBeUndefined();
 });
 
 test("a missing config file falls back to defaults and DORI_STATE_DIR wins over the file", async () => {
