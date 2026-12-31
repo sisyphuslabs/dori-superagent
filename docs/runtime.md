@@ -91,7 +91,7 @@ hc has no workspaces, tabs or layout. Dori opens one terminal per session and la
 
 `hc ls --label dori.group=<g>` lists one home's sessions. The terminal also gets the session name as its hc name when no live terminal holds it, but Dori identifies a terminal by its address and labels, never by the name.
 
-Only one duty loop runs per home, whatever the runtime: it takes `duty/lock` under `DORI_HOME`, and a second `dori duty` is refused while it is held.
+Only one duty loop runs per home, whatever the runtime: it takes `duty/lock` under `DORI_HOME`, and a second `dori duty` is refused while it is held. The lock names the holder's pid and when that process started, so a lock left by a reboot or a container restart does not hold, even when another program has the pid now.
 
 ## Targets
 

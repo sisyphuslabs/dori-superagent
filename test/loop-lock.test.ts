@@ -20,7 +20,7 @@ describe("hourly loop", () => {
     expect(d.store.item("work")!.status).toBe("open");
     d.store.clearStop();
 
-    writeFileSync(d.store.loopPath("lock"), JSON.stringify({ pid: process.ppid, at: 0, nonce: "other" }));
+    writeFileSync(d.store.loopPath("lock"), JSON.stringify({ pid: process.ppid, at: Date.now(), nonce: "other" }));
     expect((await tick()).skipped).toBe(`locked by pid ${process.ppid}`);
     expect(readFileSync(d.store.loopPath("lock"), "utf8")).toContain('"other"');
     writeFileSync(d.store.loopPath("lock"), '{"pid": 12');
