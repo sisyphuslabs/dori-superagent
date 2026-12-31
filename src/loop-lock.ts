@@ -71,6 +71,12 @@ export function acquire(d: Deps, path: string = d.store.lockPath("loop")): { non
   }
 }
 
+/** The pid of the live process that holds the lock at `path`, or undefined. Only reads: a stale lock is left for acquire. */
+export function holderPid(path: string): number | undefined {
+  const lock = readLock(path);
+  return typeof lock !== "string" && alive(lock.pid) ? lock.pid : undefined;
+}
+
 export const holds = (d: Deps, nonce: string): boolean => {
   const l = readLock(d.store.lockPath("loop"));
   return typeof l !== "string" && l.nonce === nonce;

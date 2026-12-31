@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { main } from "../src/cli.ts";
 import { Refusal } from "../src/refusal.ts";
 import { acquire, release } from "../src/loop-lock.ts";
@@ -19,6 +19,23 @@ describe("one duty loop per home", () => {
     release(d, first.nonce, lock);
     expect((await captureIo(() => main(["duty", "--once"], d))).code).toBe(0);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  test("status says running only while a live loop holds duty/lock, not whenever there is no stop file", async () => {
+    const d = new World().deps();
+    const lock = d.store.lockPath("duty");
+    const status = async () => (await captureIo(() => main(["duty", "status"], d))).out;
+    const NOT_RUNNING = "not running (no live duty loop in this home)";
+    expect(await status()).toBe(NOT_RUNNING);
+    const held = acquire(d, lock);
+    if (!("nonce" in held)) throw new Error(`could not take the lock: ${held.holder}`);
+    expect(await status()).toBe(`running (pid ${process.pid})`);
+    release(d, held.nonce, lock);
+    const ended = Bun.spawnSync(["true"]).pid;
+    writeFileSync(lock, JSON.stringify({ pid: ended, at: d.now(), nonce: "left behind" }));
+    expect(await status()).toBe(NOT_RUNNING);
+    await main(["duty", "stop", "--text", "maintenance"], d);
+    expect(await status()).toBe("stopped: maintenance");
   });
 
   test("the hourly loop's lock is separate: holding it does not stop the duty loop", async () => {

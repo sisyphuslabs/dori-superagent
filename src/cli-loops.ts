@@ -5,7 +5,7 @@ import { dutyTick } from "./duty.ts";
 import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
-import { acquire, release } from "./loop-lock.ts";
+import { acquire, holderPid, release } from "./loop-lock.ts";
 
 export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<number> {
   if (x === "stop") {
@@ -20,7 +20,10 @@ export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<
   }
   if (x === "status") {
     const stop = d.store.stop("duty");
-    console.log(stop ? `stopped: ${stop.reason}` : "running (no stop file)");
+    // The loop holds duty/lock for as long as it runs, so the lock, not a missing stop file, says that it is running.
+    const pid = holderPid(d.store.lockPath("duty"));
+    const loop = pid === undefined ? "not running (no live duty loop in this home)" : `running (pid ${pid})`;
+    console.log(stop ? `stopped: ${stop.reason}` : loop);
     return 0;
   }
   if (x !== undefined) throw new Refusal(`unknown duty command ${x}\n\n${USAGE}`);
