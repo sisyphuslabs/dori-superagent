@@ -179,6 +179,8 @@ Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from t
 - `own-thread`: new replies in any thread the Dori posted in, tagged or not;
 - `unread`: DMs, group DMs and channels with unread mentions.
 
+A message with files ends with ` files=<count> [<names>][ +<N>]`: at most five names, each cut at 60 characters, then how many more there are. `?` is a file whose name Slack leaves out. Read the thread to get them.
+
 With `--rest-to FILE`, stdout carries only the `unread` lines (DMs, group DMs and mention counts), and thread replies are appended to FILE for a second watcher: a watcher that batches or truncates a busy stream then never cuts a DM off behind thread chatter. The file must be writable at start; if a later write fails, those replies print on stdout instead. The file is never rotated.
 
 Messages from other people and agents with a user ID are delivered; the Dori's own user, bot and app identities and housekeeping events are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.

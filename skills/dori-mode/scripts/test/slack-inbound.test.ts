@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
 import { Slack } from "../src/messenger/slack.ts";
 import { slackIdentity } from "../src/messenger/slack-identity.ts";
-import { pollSlackInbound } from "../src/messenger/slack-inbound.ts";
+import { formatSlackInbound, pollSlackInbound } from "../src/messenger/slack-inbound.ts";
 import { ThreadLedger } from "../src/messenger/thread-ledger.ts";
 import { fakeClock, withState } from "./fakes.ts";
 
@@ -15,7 +15,7 @@ afterEach(() => {});
 type Workspace = {
   replies: Record<
     string,
-    { ts: string; user?: string; text: string; bot_id?: string; app_id?: string; subtype?: string }[]
+    { ts: string; user?: string; text: string; bot_id?: string; app_id?: string; subtype?: string; files?: unknown[] }[]
   >;
   view: unknown[];
   counts: Record<string, unknown>;
@@ -210,4 +210,26 @@ test("the thread ledger survives a restart: a new process still watches threads 
   const root = (await a.slack.post("C4", "starting the migration")).ts;
   const fresh = new ThreadLedger(join(state.dir, "restart.json"));
   expect((await fresh.list()).map((t) => `${t.channel}:${t.rootTs}`)).toEqual([`C4:${root}`]);
+});
+
+test("a line names the files that came with a reply, and nothing of their addresses", async () => {
+  const { w, slack, ledger } = setup("files");
+  const root = await slack.post("C1", "starting");
+  const url_private = "https://files.slack.test/secret";
+  const from = { user: "U_OWNER", text: "", subtype: "file_share" };
+  const files = [{ name: "screen.png", url_private }, { title: "table", url_private }, { url_private }];
+  const many = Array.from({ length: 7 }, (_, n) => ({ name: `${n}${"x".repeat(80)}.png` }));
+  w.replies[`C1:${root.ts}`]?.push(
+    { ...from, ts: "2000.1", files },
+    { ...from, ts: "2001.1", files: many },
+    { ...from, ts: "2002.1", text: "no file", files: [] },
+  );
+  w.view = [{ root_msg: { channel: "C2" }, unread_replies: [{ ...from, ts: "2003.1", thread_ts: "9.1", files }] }];
+  const lines = (await pollSlackInbound(slack, ledger, { selfUserId: SELF })).map(formatSlackInbound);
+  const said = ` files=3 ["screen.png","table","?"]`;
+  expect(lines[0]).toBe(`INBOUND threads-view C2 9.1 2003.1 U_OWNER ""${said}`);
+  expect(lines[1]).toBe(`INBOUND own-thread C1 ${root.ts} 2000.1 U_OWNER ""${said}`);
+  expect(lines[2]).toMatch(/ files=7 \[.*\] \+2$/);
+  expect(lines[2]?.length).toBeLessThan(450);
+  expect(lines[3]).toEndWith(' "no file"');
 });

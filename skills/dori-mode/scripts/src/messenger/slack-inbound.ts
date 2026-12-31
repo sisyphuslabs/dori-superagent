@@ -10,6 +10,8 @@ export type Inbound = {
   readonly threadTs?: string | undefined;
   readonly user?: string | undefined;
   readonly text?: string | undefined;
+  /** Names of the files that came with it. */
+  readonly files?: readonly string[] | undefined;
 };
 
 type Msg = {
@@ -22,7 +24,13 @@ type Msg = {
   readonly bot_profile?: { readonly app_id?: string };
   readonly subtype?: string;
   readonly channel?: string;
+  readonly files?: readonly { readonly name?: string; readonly title?: string }[];
 };
+
+/** Slack leaves the name out for a file this token may not see. */
+const fileNames = (m: Msg): readonly string[] | undefined =>
+  m.files?.length ? m.files.map((f) => f.name || f.title || "?") : undefined;
+
 type ThreadView = { readonly root_msg?: Msg & { readonly channel?: string }; readonly unread_replies?: readonly Msg[] };
 type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly mention_count?: number };
 
@@ -67,8 +75,15 @@ export const splitInbound = (all: readonly Inbound[]): { readonly priority: Inbo
   rest: all.filter((i) => !PRIORITY.has(i.source)),
 });
 
+const FILES_SHOWN = 5;
+const filesOf = ({ files }: Inbound): string => {
+  if (!files?.length) return "";
+  const shown = files.slice(0, FILES_SHOWN).map((name) => name.slice(0, 60));
+  return ` files=${files.length} ${JSON.stringify(shown)}${files.length > FILES_SHOWN ? ` +${files.length - FILES_SHOWN}` : ""}`;
+};
+
 export const formatSlackInbound = (i: Inbound): string =>
-  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
+  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${filesOf(i)}`;
 
 /**
  * Prints one poll's lines, priority first. With `rest`, the other lines go there in one write; if that write fails they
@@ -123,7 +138,15 @@ export const pollSlackInbound = async (
     if (!channel) continue;
     for (const m of t.unread_replies ?? []) {
       if (!m.ts || !fromOthers(m)) continue;
-      add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
+      add({
+        source: "threads-view",
+        channel,
+        ts: m.ts,
+        threadTs: m.thread_ts,
+        user: m.user,
+        text: m.text,
+        files: fileNames(m),
+      });
       if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
@@ -141,7 +164,15 @@ export const pollSlackInbound = async (
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m))
-        add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
+        add({
+          source: "own-thread",
+          channel: t.channel,
+          ts: m.ts,
+          threadTs: t.rootTs,
+          user: m.user,
+          text: m.text,
+          files: fileNames(m),
+        });
     }
     if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
   }
