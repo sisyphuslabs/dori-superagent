@@ -172,7 +172,7 @@ Keeps the account shown as online until stopped.
 - Run one instance per account. Two writers flip each other's presence.
 
 ### `dori inbound slack [--loop MIN]`
-For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds.
+For bot-token inbound, `users:read` is recommended for full self-app exclusion through `bots.info`; see `setup.md`. A missing scope prints one startup warning and inbound continues excluding its own user and bot IDs. App ID exclusion applies when the lookup succeeds. A reply is marked read after it is printed, so a process that ends in between prints it once more after a restart. A followed thread Slack no longer has (`thread_not_found`) is dropped from `<stateDir>/slack-threads.json`, and one this token cannot read is skipped; each says so once as a `WARN` line, which an `^INBOUND` filter hides.
 
 Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from three places, each message once:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
