@@ -35,6 +35,7 @@ export type DoriConfig = {
   readonly leadPane: string;
   readonly defaultCwd: string;
   readonly agentCommand: ArgvTemplate;
+  readonly laneScope?: { readonly memoryMaxGb: number; readonly cpuWeight: number };
   readonly defaultModel: string;
   readonly launchKeywords: string;
   readonly goalMarker: string;
@@ -186,6 +187,13 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
   checkSupervision(raw.supervision);
+  if (raw.laneScope !== undefined) {
+    const { memoryMaxGb, cpuWeight } = raw.laneScope ?? {};
+    if (!Number.isFinite(memoryMaxGb) || memoryMaxGb < 1 / 1024 || memoryMaxGb >= 2 ** 23)
+      throw new ConfigError("invalid laneScope.memoryMaxGb: expected GiB from 1 MiB to below 8 PiB");
+    if (!Number.isInteger(cpuWeight) || cpuWeight < 1 || cpuWeight > 10000)
+      throw new ConfigError("invalid laneScope.cpuWeight: expected an integer from 1 to 10000");
+  }
   const merged: DoriConfig = {
     ...base,
     ...raw,

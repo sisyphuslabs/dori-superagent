@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { unlinkSync } from "node:fs";
+import { join } from "node:path";
 
 import { closeLane, type FlowDeps } from "../src/done-flow.ts";
 import type { Lane } from "../src/registry.ts";
@@ -68,6 +70,38 @@ beforeEach(() => {
   rootEnv = "-bash HOME=/home/test HERDR_PANE_ID=w:p1 TERM=xterm";
 });
 afterEach(() => state.done());
+
+test.if(process.platform === "linux")(
+  "close saves an unseen OOM before stopping the slice removes its counters",
+  async () => {
+    const base = deps();
+    const slice = { unit: "dori-lanes-abc.slice", events: join(state.dir, "memory.events") };
+    await Bun.write(slice.events, "oom 1\noom_kill 1\n");
+    tables = [BEFORE, ""];
+    const run: Runner = async (argv) => {
+      if (argv[0] !== "systemctl") return base.run(argv);
+      if (argv.includes("stop")) unlinkSync(slice.events);
+      return { code: 0, out: "", err: "" };
+    };
+    await closeLane({ ...base, run }, { ...lane, slice }, "done");
+    expect(await base.registry.read(lane.key)).toMatchObject({ status: "closed", reason: "memory limit" });
+    expect(await Bun.file(slice.events).exists()).toBe(false);
+  },
+);
+
+test.if(process.platform === "linux")("a slice still stopping keeps its limits", async () => {
+  const base = deps();
+  const slice = { unit: "dori-lanes-abc.slice", events: join(state.dir, "memory.events") };
+  tables = [BEFORE, ""];
+  const run: Runner = async (argv) => {
+    if (argv[0] !== "systemctl") return base.run(argv);
+    if (argv.includes("revert")) throw new Error("removed a live limit");
+    if (argv.includes("show")) return { code: 0, out: "ActiveState=deactivating\nLoadState=loaded", err: "" };
+    return { code: 124, out: "", err: "timeout" };
+  };
+  const result = await closeLane({ ...base, run }, { ...lane, slice }, "done");
+  expect(receipt(result.lines).cleanup).toContain(`${slice.unit} not stopped: timeout; limits kept`);
+});
 
 test("watchers the lane started that outlive its pane are stopped by exact pid, and nothing else is", async () => {
   // After the pane closed, the watch pipeline was re-parented to init and kept running.
