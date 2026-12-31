@@ -12,6 +12,7 @@ const LIBC: Readonly<Record<string, string>> = { linux: "libc.so.6", darwin: "/u
 export type Flock = (fd: number, operation: number) => number;
 
 export class HeavyAdmissionError extends Error {}
+export class LockHeldError extends Error {}
 
 // No lock means no heavy admission: a platform or libc without flock(2) stops `dori heavy` with this error instead of
 // admitting jobs unguarded.
@@ -39,11 +40,16 @@ export const underLock = async <T>(
   dir: string,
   section: () => T | Promise<T>,
   load: () => Flock = defaultFlock,
+  /** False: a lock someone else holds throws LockHeldError at once. */
+  wait = true,
 ): Promise<T> => {
   const flock = load();
   const fd = openSync(join(dir, ".lock"), "a");
   try {
-    while (flock(fd, LOCK_EX | LOCK_NB) !== 0) await Bun.sleep(LOCK_POLL_MS);
+    while (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+      if (!wait) throw new LockHeldError(`${dir} is locked`);
+      await Bun.sleep(LOCK_POLL_MS);
+    }
     try {
       return await section();
     } finally {

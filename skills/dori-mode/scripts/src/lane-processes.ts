@@ -1,12 +1,12 @@
 import type { SessionRef, TerminalKind } from "../../../../src/runtime/types.ts";
 import type { ChosenRuntimes, Runner } from "./run.ts";
-import { descendants, PS_ARGV, type Proc, parseProcs } from "./session-id.ts";
+import { ALL_PS_ARGV, descendants, type Proc, parseProcs } from "./session-id.ts";
 
 /** A string is why the table could not be read. */
 type Snapshot = readonly Proc[] | string;
 
 const readTable = async (run: Runner): Promise<Snapshot> => {
-  const r = await run(PS_ARGV);
+  const r = await run(ALL_PS_ARGV);
   return r.code === 0 ? parseProcs(r.out) : r.err || `ps exited ${r.code}`;
 };
 

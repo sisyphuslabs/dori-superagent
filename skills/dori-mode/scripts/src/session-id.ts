@@ -11,12 +11,16 @@ export type SessionHit = {
   readonly pid?: number;
 };
 
-const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
+/** The command line of an omo agent, or of the senpi it runs on. */
+export const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
 const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
 const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{36})\.jsonl$/;
 const START_WINDOW_MS = 180_000;
 
-export const PS_ARGV = ["ps", "-A", "-o", "pid=,ppid=,command="] as const;
+/** Every process, for what a closed pane leaves behind: that can run as another user. */
+export const ALL_PS_ARGV = ["ps", "-A", "-ww", "-o", "pid=,ppid=,command="] as const;
+/** This user's processes, to find an agent in: another user's can carry the same lane key. `-ww`: whole command lines. */
+export const PS_ARGV = ["ps", "-U", String(process.getuid?.() ?? 0), "-ww", "-o", "pid=,ppid=,command="] as const;
 
 export const parseProcs = (out: string): Proc[] =>
   out.split("\n").flatMap((line) => {
@@ -82,7 +86,11 @@ export const resolveSession = async (
   const argv = agent.cmd.split(/\s+/);
   const flagAt = argv.indexOf("--session");
   const fromFlag = flagAt >= 0 ? (argv[flagAt + 1] ?? "") : "";
-  if (fromFlag) return { id: fromFlag, via: "argv", pid: agent.pid };
+  // herdr brings an agent back with the path of its session file, which can hold spaces, dori with the bare id.
+  const inPath = /^[0-9a-f-]{36}$/.test(fromFlag)
+    ? undefined
+    : /--session .*?_([0-9a-f-]{36})\.jsonl(?:\s|$)/.exec(agent.cmd)?.[1];
+  if (fromFlag) return { id: inPath ?? fromFlag, via: "argv", pid: agent.pid };
   for (const child of descendants(table, agent.pid).slice(0, 40)) {
     const env = await deps.run(["ps", "eww", "-o", "command=", "-p", String(child.pid)]);
     const hit = ENV_ID.exec(env.out);

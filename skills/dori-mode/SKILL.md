@@ -75,7 +75,7 @@ Real work runs in its own session, called a lane: a herdr tab, or a labelled ter
 - **Several lanes on one repo:** each lane's Done is its branch pushed with the gates green, not a merge. Merging into main, and the rebases that follow, belong to the lead or a short integration lane, in order. When a lane has to rebase, send that as ordinary input; `dori object-done` is for a claim that does not hold, not for merge coordination.
 - **Before messaging a session**, confirm it runs a live agent (`herdr pane process-info --pane <id>` / `hc get <t>`) with an empty input line, send once, and verify the text left the input. Never send to a shell, a stopped agent or an approval prompt.
 - Watch for sessions that turn blocked or ask a question; answer them or bring them to the owner.
-- After a restart or a compaction, run `dori boot` before acting on what you remember. A `VANISHED` lane keeps its registry record and worktree; find out what happened before relaunching it.
+- After a restart or a compaction, run `dori boot` before acting on what you remember. A `VANISHED` lane keeps its registry record and worktree; find out what happened before relaunching it. After a reboot, `dori restore` opens the open lanes again in their own sessions; then speak to the ones it names that do not go on by themselves.
 
 ## Standing rules
 
@@ -109,6 +109,7 @@ Use `dori catalog` to list commands and `dori catalog <command>` for one command
 | `dori worklog add` / `next` / `note` / `close` / `list` | the lead's record of owner requests, each with its source, next step, notes and result; survives compaction |
 | `dori worklog find <literal>` | return matching titles and a revision for the entire matching set. |
 | `dori worklog show <id> [--if-changed REV]` | read one open or closed item and its revision. Pass that revision again to omit unchanged content. This checks the recorded item only. Verify its external source separately. |
+| `dori restore [--dry-run] [--paused]` | after a reboot or a dead herdr: open each open herdr lane again with its own command, in its own session; adopted and hc lanes are only named; safe to run again |
 | `dori pause` / `dori resume` | the owner said wait: no nudges, goal paused, running turn stopped; and back |
 | `dori watch` | the 5-minute auto-close watcher (run it as a persistent monitor) |
 | `dori freshness` | nudge silent lanes, post their last report to their thread; block lanes at their wall, token or cost ceiling; flag hung calls |

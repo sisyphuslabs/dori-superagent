@@ -29,6 +29,12 @@ export function omoScreenIdle(screen: string): boolean {
   return lines.slice(input + 2).filter((l) => !CHILD_ROW.test(l)).length <= FOOTER_MAX_LINES;
 }
 
+/** Whether child tasks run under an idle input box. */
+const childRows = (screen: string): boolean => {
+  const lines = screen.split("\n");
+  return lines.slice(lines.map((l) => l.trimEnd()).lastIndexOf("❯")).some((l) => CHILD_ROW.test(l));
+};
+
 export type PaneAgent = { status: AgentStatus; agent?: string; title?: string; cwd?: string };
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
@@ -95,12 +101,13 @@ export async function foreground(cli: HerdrCli, paneId: string, onFail: string =
   }
 }
 
-/** #62: believe the screen only when it positively shows the idle input; a failed read is doubt and stays working. */
-async function screenShowsIdle(cli: HerdrCli, paneId: string): Promise<boolean> {
+/** #62: the screen when it positively shows the idle input; a failed read is doubt and stays working. */
+async function idleScreen(cli: HerdrCli, paneId: string): Promise<string | undefined> {
   try {
-    return omoScreenIdle(await cli.read(paneId, SCREEN_LINES));
+    const screen = await cli.read(paneId, SCREEN_LINES);
+    return omoScreenIdle(screen) ? screen : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -112,11 +119,11 @@ async function screenShowsIdle(cli: HerdrCli, paneId: string): Promise<boolean> 
 export async function probe(cli: HerdrCli, paneId: string, screenCheck = true, onFail = AS_DOUBT): Promise<Probe> {
   const { status, agent, title, cwd } = await paneAgent(cli, paneId);
   if (status === "gone") return { status, shellInFront: true };
-  const seen: AgentStatus =
-    screenCheck && status === "working" && (await screenShowsIdle(cli, paneId)) ? "idle" : status;
+  const screen = screenCheck && status === "working" ? await idleScreen(cli, paneId) : undefined;
   const front = await foreground(cli, paneId, onFail);
   return {
-    status: seen,
+    status: screen === undefined ? status : "idle",
+    ...(screen !== undefined && childRows(screen) ? { childTasks: true } : {}),
     ...(agent !== undefined ? { agent } : {}),
     ...(front.pgid !== undefined ? { pgid: front.pgid } : {}),
     ...(front.rootPid !== undefined ? { rootPid: front.rootPid } : {}),
