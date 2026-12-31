@@ -15,6 +15,7 @@ import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
 import { startupFailure } from "./startup-screen.ts";
 import { launchFinished, launchScreen, launchStatus } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
+import { type LaneScope, startSlice, stopSlice } from "./lane-scope.ts";
 
 export type LaunchInput = {
   readonly key: string;
@@ -128,16 +129,7 @@ export const launchLane = async (
   deps: FlowDeps,
   input: LaunchInput,
 ): Promise<{ readonly lane: Lane; readonly startup: string; readonly warnings: string[] }> => {
-  const prepared = await prepareLaunch(deps, input);
-  return { ...(await startLane(deps, input, prepared.lane, prepared.preamble)), warnings: prepared.warnings };
-};
-
-const startLane = async (
-  deps: FlowDeps,
-  input: LaunchInput,
-  draft: Lane,
-  preamble: string,
-): Promise<{ readonly lane: Lane; readonly startup: string }> => {
+  const { lane: draft, preamble, warnings } = await prepareLaunch(deps, input);
   const model = input.model ?? deps.config.defaultModel;
   const cwd = input.cwd ?? deps.config.defaultCwd;
   await Bun.write(input.brief, preamble);
@@ -145,20 +137,25 @@ const startLane = async (
   const group = deps.config.laneWorkspace || undefined;
   let hosted: boolean;
   let ref: SessionRef;
+  let lane: Lane;
+  let scope: LaneScope | undefined;
   try {
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
     const env = hosted ? {} : { ...laneEnv(), DORI_STATE_DIR: resolve(deps.config.stateDir) };
+    scope = await startSlice(deps, input.key, warnings);
+    if (scope) Object.assign(env, scope.env);
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
     ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
+    // Register before the agent starts, or a fast lane's first report is lost.
+    lane = { ...draft, ...sessionFields(ref), ...(scope ? { slice: scope.slice } : {}) };
+    await deps.registry.write(lane);
   } catch (e) {
-    if (e instanceof LaunchError) throw e;
-    throw new LaunchError(`session create failed: ${e instanceof Error ? e.message : String(e)}`);
+    if (!scope && e instanceof LaunchError) throw e;
+    const cleanup = scope ? `; ${await stopSlice(deps.run, scope.slice.unit)}` : "";
+    throw new LaunchError(`session create failed: ${e instanceof Error ? e.message : String(e)}${cleanup}`);
   }
   const pane = ref.id;
-  // Registered before the agent starts: dori report refuses an unknown key, so a fast lane's first report would be lost.
-  const lane: Lane = { ...draft, ...sessionFields(ref) };
-  await deps.registry.write(lane);
   // The launch is an activity record, not a report: it starts the journal (so the screen is watched for a stall) but is
   // never posted to the thread as if the agent had reported.
   new Reports(deps.config.stateDir).append({
@@ -170,14 +167,16 @@ const startLane = async (
   });
   const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   try {
-    await rts
-      .for(ref)
-      .start(ref, hosted ? prompt : fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" "));
+    const command = hosted
+      ? prompt
+      : [...(scope?.prefix ?? []), ...fill(deps.config.agentCommand, { model, prompt })].map(quoteForPane).join(" ");
+    await rts.for(ref).start(ref, command);
   } catch (e) {
-    return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
+    return { lane, warnings, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
   const startup = await startupCheck(deps, rts, ref, input.key, cwd);
-  return { lane, startup: (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup };
+  const finished = await closedMeanwhile(deps, rts, ref, input.key);
+  return { lane, warnings, startup: finished ? `STARTUP_DONE ${input.key}` : startup };
 };
 
 const startupCheck = async (

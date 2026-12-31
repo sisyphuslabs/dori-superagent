@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 
+import { hasUnsentText } from "./composer.ts";
 import { fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { checkPausedLane } from "./pause.ts";
@@ -117,7 +118,7 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
       const checked = await checkPausedLane(deps, lane);
       if (checked && checked.lane.lastFreshnessNote !== "working-while-paused") {
         // Reported once per working stretch (the note clears when the lane goes idle), so the lead can ask; it stays paused.
-        await deps.registry.write({ ...checked.lane, lastFreshnessNote: "working-while-paused" });
+        await deps.registry.patchOpen(lane.key, { lastFreshnessNote: "working-while-paused" });
         acts.push({
           kind: "working-while-paused",
           lane: lane.key,
@@ -132,15 +133,12 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
     let previous: Progress | null = null;
     let progress: Progress | null = null;
     let supervisedHung = false;
-    // The lane as last written here, so a later write keeps the recorded supervision error.
-    let latest: Lane = lane;
     if (lane.reportProtocol === "jsonl-v1") {
       try {
         previous = reports.read(lane.key);
         const screen = await readScreen(runtimesOf(deps), ref);
         const lastQuestion = ref.runtime === "omo-host" ? reports.question(lane, screen, now) : lane.lastQuestion;
-        if (lastQuestion !== lane.lastQuestion) latest = { ...lane, lastQuestion };
-        if (latest !== lane) await deps.registry.write(latest);
+        if (lastQuestion !== lane.lastQuestion) await deps.registry.patchOpen(lane.key, { lastQuestion });
         let supervised: SupervisionResult | null = null;
         try {
           // A launched lane is supervised once its journal exists; without one there is no progress to judge.
@@ -150,13 +148,11 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
           const detail = error instanceof Error ? error.message : String(error);
           if (detail !== lane.lastSupervisionError) {
             acts.push({ kind: "supervision-error", lane: lane.key, detail });
-            latest = { ...latest, lastSupervisionError: detail };
-            await deps.registry.write(latest);
+            await deps.registry.patchOpen(lane.key, { lastSupervisionError: detail });
           }
         }
         if (supervised && lane.lastSupervisionError) {
-          latest = { ...latest, lastSupervisionError: undefined };
-          await deps.registry.write(latest);
+          await deps.registry.patchOpen(lane.key, { lastSupervisionError: undefined });
         }
         for (const detail of supervised?.alerts ?? []) {
           acts.push({
@@ -174,7 +170,7 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
         const note = `journal-error|${error.message}`;
         if (note !== lane.lastFreshnessNote) {
           acts.push({ kind: "journal-error", lane: lane.key, detail: error.message });
-          await deps.registry.write({ ...lane, lastFreshnessNote: note });
+          await deps.registry.patchOpen(lane.key, { lastFreshnessNote: note });
         }
         return;
       }
@@ -187,17 +183,16 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
     const running = !progress || progress.state === "running";
     const heard = Math.max(lastHeard(lane), progress?.lastReport ? Date.parse(progress.lastReport.at) : 0);
     const silentMin = Math.round((now - heard) / 60_000);
-    let current = latest;
-    if (running && silentMin >= deps.config.nudgeAfterMin && (current.lastNudgeAt ?? 0) < heard) {
-      const delivery = await sendVerified(
-        runtimesOf(deps),
-        deps.clock,
-        ref,
-        `[LEAD] your work thread has had no update for ${silentMin} min. Post a 1-2 sentence progress line (done since last, next) and keep its status true.`,
-      );
-      current = { ...current, lastNudgeAt: now };
-      await deps.registry.write(current);
-      acts.push({ kind: "nudged", lane: lane.key, detail: `${silentMin} min silent, delivery ${delivery}` });
+    if (running && silentMin >= deps.config.nudgeAfterMin && (lane.lastNudgeAt ?? 0) < heard) {
+      // Typed text goes out with whatever already stands in the input, so someone's unsent text holds the nudge.
+      const screen = await readScreen(runtimesOf(deps), ref).catch(() => undefined);
+      const held = screen !== undefined && hasUnsentText(screen);
+      const text = `[LEAD] your work thread has had no update for ${silentMin} min. Post a 1-2 sentence progress line (done since last, next) and keep its status true.`;
+      const delivery =
+        held || screen === undefined ? "failed" : await sendVerified(runtimesOf(deps), deps.clock, ref, text);
+      await deps.registry.patchOpen(lane.key, { lastNudgeAt: now });
+      const detail = held ? "not nudged: unsent text stands in its input" : `delivery ${delivery}`;
+      acts.push({ kind: held ? "warning" : "nudged", lane: lane.key, detail: `${silentMin} min silent, ${detail}` });
     }
     const hook = deps.config.hooks.threadReply;
     // The post waits for the thread to be quiet, not the lane: a report resets the nudge clock only, so a lane that
@@ -208,7 +203,7 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
       threadQuietMin >= deps.config.postAfterMin &&
       hook &&
       lane.thread !== "none" &&
-      (current.lastAutoReplyAt ?? 0) <= heard
+      (lane.lastAutoReplyAt ?? 0) <= heard
     ) {
       // A journal report is durable, so it skips the two-tick hold; a screen-scraped line counts only once it is still
       // there on the next tick (the two reads are a full loop interval apart).
@@ -218,28 +213,27 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
         (lane.reportProtocol === "jsonl-v1"
           ? null
           : anchoredReportLine(await readScreen(runtimesOf(deps), ref, 200), lane.key));
-      const seenBefore = current.lastSeenReport;
-      current = { ...current, lastSeenReport: report ?? undefined };
+      const lastSeenReport = report ?? undefined;
       let hold: { kind: SweepAct["kind"]; detail: string } | null = null;
       if (!report)
         hold = {
           kind: "no-report",
           detail: lane.reportProtocol === "jsonl-v1" ? "report journal has no report" : "pane has no [REPORT] line",
         };
-      else if (!fromJournal && report !== seenBefore)
+      else if (!fromJournal && report !== lane.lastSeenReport)
         hold = { kind: "pending-report", detail: "a new [REPORT] line; posting once it holds on the next tick" };
-      else if (report === current.lastPostedReport)
+      else if (report === lane.lastPostedReport)
         hold = { kind: "stale-report", detail: "the last [REPORT] line was already posted" };
       if (hold) {
         const note = `${hold.kind}|${hold.detail}|${report ?? ""}`;
-        if (note !== current.lastFreshnessNote) acts.push({ kind: hold.kind, lane: lane.key, detail: hold.detail });
-        await deps.registry.write({ ...current, lastFreshnessNote: note });
+        if (note !== lane.lastFreshnessNote) acts.push({ kind: hold.kind, lane: lane.key, detail: hold.detail });
+        await deps.registry.patchOpen(lane.key, { lastSeenReport, lastFreshnessNote: note });
         return;
       }
       const text = `Progress (from the lane's last report): ${scrubForThread(report ?? "", home)}`;
       await deps.run(fill(hook, { thread: lane.thread, text, key: lane.key }));
-      await deps.registry.write({
-        ...current,
+      await deps.registry.patchOpen(lane.key, {
+        lastSeenReport,
         lastAutoReplyAt: now,
         lastPostedReport: report ?? undefined,
         lastFreshnessNote: undefined,

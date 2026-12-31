@@ -42,6 +42,17 @@ const deps = (at = T0) => ({
   run: runner(),
 });
 
+test("a shared host warns once and never uses systemd for lane limits", async () => {
+  const d = deps();
+  const brief = join(state.dir, "host.md");
+  writeFileSync(brief, "# work");
+  const config = { ...d.config, goalMarker: "", laneScope: { memoryMaxGb: 1, cpuWeight: 100 } };
+  const result = await launchLane({ ...d, config }, { key: "host", title: "t", brief, done: "closed acme/app#3" });
+  expect(result.warnings).toEqual([expect.stringContaining("LANE_SCOPE_WARNING")]);
+  expect(result.lane.sessionRef?.runtime).toBe("omo-host");
+  expect(world.calls.filter(([cmd]) => cmd === "systemd-run" || cmd === "systemctl")).toEqual([]);
+});
+
 test("laneRuntime takes omo-host; runtime never does, so the lead stays on a terminal runtime", async () => {
   const path = join(state.dir, "config.json");
   writeFileSync(path, JSON.stringify({ runtime: "hc", laneRuntime: "omo-host" }));
