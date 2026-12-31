@@ -85,6 +85,23 @@ Prints `key | thread | pane | session | status` for every open lane and every un
 ### `dori report <key> --kind milestone|blocker|question|halted|done --text TEXT`
 Run by a lane. Appends one record to `<stateDir>/lanes/<key>/reports.jsonl` and prints the `[REPORT] <key> | <kind> | <text>` line the lane then sends to the lead pane. Each record is a single append, so the lane and the lead can write at the same time without losing one. The last record is the lane's progress state: `milestone` is running, `blocker` and `question` blocked (a question waits on the owner's answer), `halted` halted, `done` done. The screen grammar takes the same five kinds. Text stays data: newlines are folded into the printed line, never into the journal. A corrupt journal is an error with its line number, never an empty state. Lanes opened by `dori launch` are told to report this way and are marked `reportProtocol: "jsonl-v1"`; launch starts their journal with a `running` activity record, which is not a report and is never posted.
 
+### `dori service install | uninstall | status` / `render --target launchd|systemd --out DIR [--home DIR]`
+Runs the services of `services.json` (beside `config.json`; `services.example.json` shows one) under the machine's own supervisor: launchd agents on macOS, systemd user units on Linux. One table serves both. Each entry has a `name`, the `run` arguments (no shell; the first is an absolute or `~/` path) and a `when`:
+
+| `when` | Runs |
+|---|---|
+| `"always"` | kept alive; started again `restartSec` (10) seconds after it ends |
+| `"login"` | once at login, or at boot on Linux with lingering on |
+| `{"every": 300}` | every 300 seconds; systemd also runs it once at the install |
+| `{"at": ["06:00", "Mon 05:10"]}` | at these times, in the machine's zone; under systemd in the zone of `env.TZ` when it is set, which launchd cannot do and refuses. systemd runs a missed one at the next boot, and one that a changed or reinstalled schedule counts as missed at once; launchd after a sleep |
+| `{"queue": ["~/jobs/queue"]}` | when the folder is not empty; the job empties it |
+
+Optional: `alsoAtLogin` (a job that also runs once at login), `only` (`"darwin"` or `"linux"`), `cwd`, `env`, `out` and `err` (log files; without them the system's log), `nice`, `lowIo`, `keepChildren` (what it started outlives it), and for launchd `processType` and `session`. `~` is the home of the machine. A supervisor starts a program with almost no environment: give `dori` an `env.PATH` that finds `bun`, the runtime and the agent, as the example does. An unknown setting or a wrong value stops with the entry's name.
+
+`install` makes the machine match the table: it writes what changed, restarts only that, and stops and removes what left the table. Running it again changes nothing. It touches only files written from the same table; a file of the same name from someone else, another Dori home included, stops it before any change. On Linux it says when lingering is off, since services then end at logout. An install that failed part way is finished by the next one, which leaves alone what was already applied.
+
+`status` prints `UP` or `DOWN` for each entry with its last exit and restart count, and `LEFT` for a file whose entry is gone; it exits 1 unless all are up. `render` only writes the files.
+
 ### `dori boot`
 Run by the lead after a restart or a compaction, before it trusts what it remembers. It is read-only: it writes no registry record, relaunches nothing and stops no watch. It prints:
 - `RUNTIME <kind> (from <source>)` first: the runtime new lanes open on and why (`env`, `config`, `detect:HC_TERMINAL_ID`, `detect:HERDR_PANE_ID`, `detect:path`). `RUNTIME unavailable: <fix>` when none can be chosen, and boot then exits non-zero.
