@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { shq } from "./delivery.ts";
+import { failureDetail, shq } from "./delivery.ts";
 import { prompt, type Deps } from "./harness.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
 import { inboxList } from "./inbox-held.ts";
@@ -8,15 +8,48 @@ import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
+import { ToolError } from "./runtime/exec.ts";
 import { openSession } from "./runtime/types.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
 
-export async function startLane(
+type StartOpts = { cwd?: string; group?: string };
+
+/**
+ * Tells the lead about something the lane record already holds. The message is in the lead's inbox by then, so a lead
+ * whose pane is gone, or a runtime that does not answer, leaves it QUEUED: an error would say the command did not happen.
+ */
+async function tellRecorded(tell: Promise<SendResult | undefined>): Promise<SendResult | undefined> {
+  try {
+    return await settled(tell);
+  } catch (e) {
+    if (!(e instanceof Refusal || e instanceof ToolError)) throw e;
+    process.stderr.write(`dori: the lead was not reached (${failureDetail(e)})\n`);
+    return "QUEUED";
+  }
+}
+
+const tellStarted = (d: Deps, lane: Lane): Promise<SendResult | undefined> =>
+  tellLead(d, `[START ${lane.key}] lane opened in ${refText(lane.sessionRef)}`, lane.key);
+
+/** For the hourly loop, which records a lead it could not tell as a finding: throws when the lead was not reached. */
+export async function startLane(d: Deps, key: string, briefFile: string, opts: StartOpts = {}): Promise<Lane> {
+  const lane = await createLane(d, key, briefFile, opts);
+  await tellStarted(d, lane);
+  return lane;
+}
+
+/** The command-line path: once the lane is open, telling the lead is a result, never an error. */
+export async function startAndTell(
   d: Deps,
   key: string,
   briefFile: string,
-  opts: { cwd?: string; group?: string } = {},
-): Promise<Lane> {
+  opts: StartOpts,
+): Promise<{ lane: Lane; sent: SendResult | undefined }> {
+  const lane = await createLane(d, key, briefFile, opts);
+  return { lane, sent: await tellRecorded(tellStarted(d, lane)) };
+}
+
+async function createLane(d: Deps, key: string, briefFile: string, opts: StartOpts): Promise<Lane> {
   if (!KEY_RE.test(key)) throw new Refusal(`lane key must match ${KEY_RE}`);
   const reserved = reservedKey(key);
   if (reserved) throw new Refusal(reserved);
@@ -61,7 +94,6 @@ export async function startLane(
     log: [{ at: now, kind: "start", text: briefFile }],
   };
   d.store.saveLane(lane);
-  await tellLead(d, `[START ${key}] lane opened in ${refText(ref)}`, key);
   const open = d.store.lanes().filter((l) => l.status === "working" || l.status === "waiting").length;
   d.usage.record({ name: "dori.lane_started", open_lanes: Math.min(open, 1000) });
   return lane;
@@ -88,7 +120,7 @@ export async function report(
   if (status) lane.status = status;
   d.store.saveLane(lane);
   void runHook(d, "onReport", { key, text, evidence: "" });
-  return settled(tellLead(d, `[REPORT ${key}${status === "waiting" ? " WAITING" : ""}] ${text}`, key));
+  return tellRecorded(tellLead(d, `[REPORT ${key}${status === "waiting" ? " WAITING" : ""}] ${text}`, key));
 }
 
 export async function ready(
@@ -110,7 +142,7 @@ export async function ready(
   lane.lastActivityAt = now;
   lane.log.push({ at: now, kind: "ready", text });
   d.store.saveLane(lane);
-  const sent = await settled(tellLead(d, `[READY ${key}] ${text}\nevidence: ${evidence.join(" ")}`, key));
+  const sent = await tellRecorded(tellLead(d, `[READY ${key}] ${text}\nevidence: ${evidence.join(" ")}`, key));
   void runHook(d, "onReady", { key, text, evidence: evidence.join(" ") });
   d.usage.record({
     name: "dori.lane_ready",

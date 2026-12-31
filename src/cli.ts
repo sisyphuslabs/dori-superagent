@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { runBuild } from "./builds.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { status, up } from "./cli-up.ts";
-import { done, ready, report, startLane } from "./lanes.ts";
+import { done, ready, report, startAndTell } from "./lanes.ts";
 import { mergeGate, review } from "./gate.ts";
 import { need, one, parse, textOf, USAGE } from "./cli-args.ts";
 import { defaultDeps, ROLES, type Deps } from "./harness.ts";
@@ -82,12 +82,12 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       const workspace = one(a, "workspace");
       const brief = need(one(a, "brief"), "--brief");
       requirePlacement(brief);
-      const lane = await startLane(d, need(x, "lane key"), brief, {
+      const { lane, sent } = await startAndTell(d, need(x, "lane key"), brief, {
         ...(cwd !== undefined ? { cwd } : {}),
         ...(workspace !== undefined ? { group: workspace } : {}),
       });
       console.log(`STARTED ${lane.key} pane=${refText(lane.sessionRef)} brief=${lane.brief}`);
-      return 0;
+      return deliveryOutcome(sent, "lead");
     }
     case "report": {
       const st = one(a, "status");
