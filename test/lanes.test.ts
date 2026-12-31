@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { Refusal } from "../src/refusal.ts";
 import { dutyTick } from "../src/duty.ts";
 import { send } from "../src/inbox.ts";
 import { releaseHeld } from "../src/inbox-held.ts";
+import { backlogAdd } from "../src/backlog.ts";
 import { done, ready, startLane } from "../src/lanes.ts";
+import { loopTick } from "../src/loop.ts";
 import { href } from "./fake.ts";
 import { setup } from "./harness-setup.ts";
 
@@ -62,6 +64,19 @@ describe("lanes", () => {
     await done(d, "fix-login");
     expect(w.panes.has(lane.paneId)).toBe(false);
     expect(d.store.lane("fix-login")!.status).toBe("done");
+  });
+
+  test("start takes the open backlog item with the same key, so the hourly loop does not run it again once it is done", async () => {
+    const { d, brief } = setup();
+    writeFileSync(brief, "Fix the flaky login test.\nPlacement: none\n");
+    backlogAdd(d, "fix-login", brief, { cwd: d.store.root });
+    await startLane(d, "fix-login", brief, { group: "w1" });
+    expect(d.store.item("fix-login")!.status).toBe("running");
+    await ready(d, "fix-login", "fixed", ["out.txt"]);
+    await done(d, "fix-login");
+    const run = await loopTick(d);
+    expect(run.synced).toEqual(["fix-login done (lane done)"]);
+    expect(run.started).toEqual([]);
   });
 
   test("ready refuses a blank --evidence (an unset $PR_URL), alone or beside a real link; the lane stays working", async () => {

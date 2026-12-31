@@ -60,6 +60,14 @@ export async function startLane(
     nudges: 0,
     log: [{ at: now, kind: "start", text: briefFile }],
   };
+  // A backlog item with this key is this lane's work. Left open, the hourly loop would start it again once the lane is done.
+  const item = d.store.item(key);
+  if (item?.status === "open") {
+    item.status = "running";
+    item.log.push({ at: now, kind: "start", text: `lane opened in ${refText(ref)}` });
+    item.updatedAt = now;
+    d.store.saveItem(item);
+  }
   d.store.saveLane(lane);
   await tellLead(d, `[START ${key}] lane opened in ${refText(ref)}`, key);
   const open = d.store.lanes().filter((l) => l.status === "working" || l.status === "waiting").length;
