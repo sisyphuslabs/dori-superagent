@@ -39,11 +39,16 @@ export const underLock = async <T>(
   dir: string,
   section: () => T | Promise<T>,
   load: () => Flock = defaultFlock,
+  waitMs = Number.POSITIVE_INFINITY,
 ): Promise<T> => {
   const flock = load();
   const fd = openSync(join(dir, ".lock"), "a");
   try {
-    while (flock(fd, LOCK_EX | LOCK_NB) !== 0) await Bun.sleep(LOCK_POLL_MS);
+    const end = performance.now() + waitMs;
+    while (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+      if (performance.now() > end) throw new HeavyAdmissionError(`no lock on ${dir} after ${waitMs} ms`);
+      await Bun.sleep(LOCK_POLL_MS);
+    }
     try {
       return await section();
     } finally {
