@@ -100,3 +100,31 @@ export const startupScreen = (rts: Runtimes, ref: SessionRef): Promise<string> =
 export const startupFailure = (screen: string): string | null => {
   return firstFailure(screen.replace(EXTENSION_WARNING, ""));
 };
+
+/**
+ * The question of a list omo waits at, as `"question" → Yes / No`; null when none is open. omo draws the list between
+ * two rules at the bottom: the question ends the text above the choices, and the keys stand below them.
+ */
+export const startupQuestion = (screen: string): string | null => {
+  const rows = screen.split("\n").map((row) => row.trim());
+  const bottom = rows.findLastIndex((row) => row.startsWith("──"));
+  const top = rows.findLastIndex((row, at) => at < bottom && row.startsWith("──"));
+  const [keys = "", choices = "", question = ""] = rows
+    .slice(top + 1, bottom)
+    .join("\n")
+    .trim()
+    .split(/\n{2,}/)
+    .toReversed();
+  if (!/ navigate\b.* select\b.* cancel$/s.test(keys) || !/^→ /m.test(choices)) return null;
+  return `"${question.replaceAll("\n", " ")}" ${choices.replaceAll("\n", " / ")}`;
+};
+
+/** The launch result for a screen the agent will not get past by itself; null when it shows no such thing. */
+export const startupStop = (key: string, ref: SessionRef, screen: string): string | null => {
+  const failure = startupFailure(screen);
+  if (failure) return `STARTUP_ERROR ${key} ${ref.id}: ${failure}`;
+  const question = startupQuestion(screen);
+  if (!question) return null;
+  const press = ref.runtime === "hc" ? "hc keys" : "herdr pane send-keys";
+  return `STARTUP_ASKS ${key} ${ref.id}: ${question}; the lane waits until it is answered there: ${press} ${ref.id} [down] enter`;
+};

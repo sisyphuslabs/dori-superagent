@@ -12,7 +12,7 @@ import { doneSyntaxErrors } from "./signals.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
 import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
-import { startupFailure } from "./startup-screen.ts";
+import { startupStop } from "./startup-screen.ts";
 import { launchFinished, launchScreen, launchStatus } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
@@ -193,8 +193,8 @@ const startupCheck = async (
   if (await closedMeanwhile(deps, rts, ref, key)) return `STARTUP_DONE ${key}`;
   const screen = await launchScreen(deps, rts, ref, key);
   if (screen === null) return `STARTUP_DONE ${key}`;
-  const bad = startupFailure(screen);
-  if (bad) return `STARTUP_ERROR ${key} ${pane}: ${bad}`;
+  const stopped = startupStop(key, ref, screen);
+  if (stopped) return stopped;
   const { status, error } = await launchStatus(rts, ref);
   if (status === "gone" && (await launchFinished(deps, key))) return `STARTUP_DONE ${key}`;
   // No status and no lookup error is an agent still starting (a slow host can take minutes, #202): it is waited for in
@@ -222,16 +222,16 @@ const startupCheck = async (
       const again = await launchStatus(rts, ref);
       current = again.status;
       if (current === "gone" && (await launchFinished(deps, key))) return `STARTUP_DONE ${key}`;
+      // A late failure stops the agent. A working agent's own output may quote these phrases (a file or log it reads),
+      // so only an agent that is not working and has no goal is checked for one.
+      const late = current !== "working" && !hasGoal(shown) ? startupStop(key, ref, shown) : null;
+      if (late) return late;
       if (again.error || !(ready(current) || unreported(current))) {
         const lost = again.error
           ? `status lookup failed: ${again.error}`
           : `agent status became ${again.status ?? "none"}`;
         return `STARTUP_UNCONFIRMED ${key} ${pane}: ${lost} while waiting for its goal; last lines: ${lastLines(shown)}`;
       }
-      // A late failure stops the agent. A working agent's own output may quote these phrases (a file or log it reads),
-      // so only an idle agent with no goal is checked for one.
-      const failed = current !== "working" && !hasGoal(shown) ? startupFailure(shown) : null;
-      if (failed) return `STARTUP_ERROR ${key} ${pane}: ${failed}`;
     }
     return `STARTUP_OK ${key} ${pane}`;
   }

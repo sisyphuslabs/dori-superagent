@@ -1,0 +1,20 @@
+ Warning: fd not found. Offline mode enabled, skipping download.
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Anonymous telemetry
+ OmO Native sends anonymous usage telemetry (no prompts, code, file paths, or account data) to PostHog in the United
+ States (https://us.i.posthog.com) and to the OmO telemetry collector (https://t.omo.dev) to improve the product. Turn
+ it off any time with DO_NOT_TRACK=1, or set "telemetry": { "enabled": false } in ~/.omo/omo.jsonc. Details:
+ https://github.com/code-yeongyu/oh-my-openagent/blob/dev/docs/legal/privacy-policy.md
+
+ Allow anonymous usage telemetry?
+
+ → Yes
+   No
+
+ ↑↓ navigate  enter select  esc/ctrl+c cancel
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/project • 0/200K (0.0%) (auto)                                                                                rig-1
+(😺 OmO Native by Q Kim)

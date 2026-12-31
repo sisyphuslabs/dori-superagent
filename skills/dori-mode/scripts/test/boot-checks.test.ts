@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import type { DoriConfig } from "../src/config.ts";
 import { bootCheck } from "../src/boot.ts";
 import type { Lane, LaneStatus } from "../src/registry.ts";
@@ -145,4 +146,20 @@ test("a probe that fails is named and fails boot, but is not counted as drift", 
   expect(result.lines).toContain("DRIFT n=0");
   expect(result.lines.some((l) => l.startsWith("DRIFT probe-failed broken"))).toBe(true);
   expect(result.exitCode).toBe(1);
+});
+
+test("boot names an undecided usage telemetry question until omo has an answer, and never fails for it", async () => {
+  const sessionsDir = join(state.dir, ".omo/agent/sessions");
+  const asks = async (agentCommand = ["/opt/bin/omo", "{prompt}"]) => {
+    const { exitCode, lines } = await boot(newWorld(), { sessionsDir, agentCommand });
+    expect(exitCode).toBe(0);
+    return lines.some((line) => line.startsWith("OMO_ASKS usage telemetry is undecided"));
+  };
+  expect(await asks()).toBe(true);
+  expect(await asks(["claude", "{prompt}"])).toBe(false);
+  await Bun.write(join(state.dir, ".omo/omo.jsonc"), '{ // off\n "telemetry": { "enabled": false } }');
+  expect(await asks()).toBe(false);
+  await Bun.write(join(state.dir, ".omo/omo.jsonc"), "{}");
+  await Bun.write(join(state.dir, ".omo/agent/omo-senpi/omo-native/consent-answer"), '{"v":1,"answer":"declined"}');
+  expect(await asks()).toBe(false);
 });

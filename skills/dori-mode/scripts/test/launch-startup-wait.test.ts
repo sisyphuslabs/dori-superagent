@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchLane } from "../src/launch.ts";
 import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
@@ -120,6 +120,15 @@ test("an agent that has not reported is waited for until startupWaitSeconds; a l
     "STARTUP_ERROR fail-later w:p9: No API key",
   );
   expect(waits).toBe(2);
+  // omo that waits at a question of its own is told apart, at the first check or later, with what it asks and the keys.
+  const question = readFileSync(join(import.meta.dir, "../../../../test/fixtures/screens/omo-question.txt"), "utf8");
+  const asks = '"Allow anonymous usage telemetry?" → Yes / No; the lane waits until it is answered there: ';
+  expect(await run(["blocked"], question, "asks-first")).toBe(
+    `STARTUP_ASKS asks-first w:p9: ${asks}herdr pane send-keys w:p9 [down] enter`,
+  );
+  expect(await run(["unknown", "blocked"], ["PS> & omo", question], "asks-later")).toStartWith(
+    `STARTUP_ASKS asks-later w:p9: ${asks}`,
+  );
 });
 
 test("on hc, a program that has not reported a status yet is waited for, and one that never does is unconfirmed", async () => {

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { startupFailure } from "../src/startup-screen.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { startupFailure, startupQuestion } from "../src/startup-screen.ts";
 
 // Which text on a new lane's screen is a failed start (#202). The hc join itself is tested through launch.
 const warning = `Warning: Failed to load extension "/x/ext/index.js": Cannot find module '/x/ext/node_modules/gone/index.mjs'`;
@@ -163,6 +165,32 @@ test("every rule case reports its phrase", () => {
 
 test("no code, name, path or prose in the corpus is a failure", () => {
   for (const text of HEALTHY) expect([text, startupFailure(text)]).toEqual([text, null]);
+});
+
+const QUESTION = readFileSync(join(import.meta.dir, "../../../../test/fixtures/screens/omo-question.txt"), "utf8");
+const ASKED = '"Allow anonymous usage telemetry?" → Yes / No';
+
+test.each([
+  ["as recorded", QUESTION, ASKED],
+  [
+    "with the other choice marked",
+    QUESTION.replace("→ Yes", "  Yes").replace("  No", "→ No"),
+    ASKED.replace("→ Yes / No", "Yes / → No"),
+  ],
+  [
+    "in a pane that wraps the question and the keys",
+    QUESTION.replace("usage telemetry?", "usage\n telemetry?").replace("select  esc", "select\n esc"),
+    ASKED,
+  ],
+])("the question omo waits at is named %s", (_, screen, asked) => {
+  expect(startupQuestion(screen)).toBe(asked);
+});
+
+test("a screen with omo's input at the bottom asks nothing, whatever stands above it", () => {
+  const rule = "─".repeat(40);
+  expect(startupQuestion(`${QUESTION}\n${rule}\n❯\n${rule}\n~/work • 0/1M\n`)).toBeNull();
+  expect(startupQuestion("PS> & omo")).toBeNull();
+  expect(startupQuestion("")).toBeNull();
 });
 
 test("every decided trade-off reports what was decided", () => {

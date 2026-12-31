@@ -1,5 +1,8 @@
 // The boot checks a fresh lead cannot make by itself (#188): a workspace filter that matches no lane, and lanes whose
 // session is gone while the registry still calls them open. Each finding is one line and fails the boot.
+import { readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import type { RuntimeKind, SessionInfo } from "../../../../src/runtime/types.ts";
 import type { DoriConfig } from "./config.ts";
@@ -66,4 +69,29 @@ export const driftCheck = async (
     lines: [`DRIFT n=${gone.length}${gone.length ? ` ${gone.join(" ")}` : ""}`, ...lines],
     failed: failed || gone.length > 0,
   };
+};
+
+const textOf = (path: string): string => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * `OMO_ASKS` while omo has no answer about usage telemetry here: until it has one, a lane it starts in stops at that
+ * question. The choice is a person's, so it is only named, and it does not fail the boot.
+ */
+export const telemetryCheck = (
+  config: Pick<DoriConfig, "agentCommand" | "sessionsDir">,
+  env: Readonly<Record<string, string | undefined>>,
+): string[] => {
+  const agentDir = dirname(config.sessionsDir);
+  if (basename(config.agentCommand[0] ?? "") !== "omo" || env["DO_NOT_TRACK"]) return [];
+  if (textOf(join(agentDir, "omo-senpi/omo-native/consent-answer"))) return [];
+  if (/"telemetry"\s*:/.test(textOf(join(dirname(agentDir), "omo.jsonc")))) return [];
+  return [
+    "OMO_ASKS usage telemetry is undecided, and the first lane would stop at that question: run omo once and answer",
+  ];
 };
