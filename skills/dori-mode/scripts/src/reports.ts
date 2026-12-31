@@ -1,6 +1,7 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { appendJsonl, skipTorn } from "../../../../src/jsonl.ts";
 import { LANE_KEY } from "./registry.ts";
 
 export type ReportKind = "milestone" | "blocker" | "question" | "halted" | "done";
@@ -119,6 +120,7 @@ export class Reports {
         event = parseEvent(line, key);
       } catch (error) {
         if (!(error instanceof SyntaxError || error instanceof ReportError)) throw error;
+        if (error instanceof SyntaxError && skipTorn(path, index, line)) continue;
         throw new ReportError(`${path}:${index + 1}: ${error.message}`);
       }
       if (event.type === "report") {
@@ -138,7 +140,7 @@ export class Reports {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     // mkdir's mode applies only on creation; a directory made earlier with wider permissions is narrowed here.
     chmodSync(dir, 0o700);
-    appendFileSync(path, `${JSON.stringify(event)}\n`, { encoding: "utf8", mode: 0o600 });
+    appendJsonl(path, event, { mode: 0o600 });
   }
 
   report(key: string, kind: ReportKind, text: string, now: number): Report {

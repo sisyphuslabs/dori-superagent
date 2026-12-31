@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Lane } from "../src/registry.ts";
 import { Reports } from "../src/reports.ts";
@@ -172,11 +172,12 @@ describe("supervision", () => {
     }
   });
 
-  test("a second close keeps the first final reading and runs the cost hook once, with a stable close key", async () => {
+  test("a second close, also after a reading cut off mid-write, keeps the first final reading and runs the cost hook once, with a stable close key", async () => {
     const f = fixture({ usageArgv: ["usage"], recordCostArgv: ["record", "{closeKey}", "{tokens}"] });
     try {
       f.setUsage('{"tokens":1234,"costUsd":0.25}');
       const first = await f.supervisor.close(lane);
+      appendFileSync(join(f.dir, "lanes", lane.key, "cost.jsonl"), '{"key":"demo-lane","tok');
       f.setUsage('{"tokens":9999,"costUsd":9}');
       f.clock.at += 60_000;
       expect(await new Supervision(f.deps, f.supervisor.options).close(lane)).toEqual(first);

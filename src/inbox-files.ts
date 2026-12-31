@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { appendJsonl, skipTorn } from "./jsonl.ts";
 import { refFromText, sameSession } from "./refs.ts";
 import type { SessionRef } from "./runtime/types.ts";
 import type { QueuedMessage } from "./store-types.ts";
@@ -34,14 +35,21 @@ export function readQueue(path: string): QueuedMessage[] {
   if (!existsSync(path)) return [];
   return readFileSync(path, "utf8")
     .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as QueuedMessage);
+    .flatMap((l, i) => {
+      if (l === "") return [];
+      try {
+        return [JSON.parse(l) as QueuedMessage];
+      } catch (e) {
+        if (skipTorn(path, i, l)) return [];
+        throw new Error(`${path}:${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
 }
 
 export const writeQueue = (path: string, msgs: readonly QueuedMessage[]): void =>
   writeFileSync(path, msgs.map((m) => `${JSON.stringify(m)}\n`).join(""));
 
-export const appendQueue = (path: string, msg: QueuedMessage): void => appendFileSync(path, `${JSON.stringify(msg)}\n`);
+export const appendQueue = (path: string, msg: QueuedMessage): void => appendJsonl(path, msg, { mode: 0o666 });
 
 /** The session this inbox was forwarded to, or undefined. */
 export function forwardOf(root: string, ref: SessionRef): SessionRef | undefined {

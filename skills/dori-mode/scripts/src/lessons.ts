@@ -1,17 +1,8 @@
 import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  realpathSync,
-  writeSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { appendJsonl } from "../../../../src/jsonl.ts";
 import { LANE_KEY } from "./registry.ts";
 
 export type LessonOutcome = "pending" | "helped" | "no-effect" | "harmful" | "encoded";
@@ -158,17 +149,8 @@ export class Lessons {
 
   private append(lesson: Lesson): void {
     mkdirSync(this.stateDir, { recursive: true });
-    // One O_APPEND write per full record. Marks never rewrite or truncate history. A writer that stopped mid-record
-    // left no newline; start on a fresh line so the torn line stays one damaged line and this record stays whole.
-    const fd = openSync(this.path, "a+", 0o600);
-    try {
-      const size = fstatSync(fd).size;
-      const last = Buffer.alloc(1);
-      const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
-      writeSync(fd, `${torn ? "\n" : ""}${JSON.stringify(lesson)}\n`);
-    } finally {
-      closeSync(fd);
-    }
+    // Marks never rewrite or truncate history.
+    appendJsonl(this.path, lesson, { mode: 0o600 });
   }
 }
 

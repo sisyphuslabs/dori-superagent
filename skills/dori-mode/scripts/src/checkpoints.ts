@@ -9,11 +9,12 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 
+import { appendJsonl, skipTorn } from "../../../../src/jsonl.ts";
 import { alive, inspect, LOCK_STALE_MS, type LockOwner, ownerOf } from "./checkpoint-lock.ts";
 import { LANE_KEY } from "./registry.ts";
 
@@ -64,7 +65,7 @@ export class Checkpoints {
       .split("\n")
       .map((line, index) => ({ line, index }))
       .filter(({ line }) => line.trim())
-      .map(({ line, index }) => {
+      .flatMap(({ line, index }) => {
         try {
           const value = JSON.parse(line) as Checkpoint;
           validate(value);
@@ -77,8 +78,9 @@ export class Checkpoints {
             throw new CheckpointError("invalid key, timestamp, or duplicate step");
           }
           steps.add(value.step);
-          return value;
+          return [value];
         } catch (error) {
+          if (error instanceof SyntaxError && skipTorn(path, index, line)) return [];
           throw new CheckpointError(`${path}:${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
         }
       });
@@ -103,8 +105,11 @@ export class Checkpoints {
       try {
         const fd = openSync(lock, "wx", 0o600);
         try {
-          writeSync(fd, record);
+          writeFileSync(fd, record);
           fsyncSync(fd);
+        } catch (error) {
+          rmSync(lock, { force: true }); // half a record would lock the journal until it is old enough to take over
+          throw error;
         } finally {
           closeSync(fd);
         }
@@ -195,14 +200,8 @@ export class Checkpoints {
           throw new CheckpointError(`remote effect ${repeated} already recorded by step ${entry.step}`);
       }
       const checkpoint: Checkpoint = { key, at, ...JSON.parse(payload(input)) };
-      const created = !existsSync(path);
-      const fd = openSync(path, "a", 0o600);
-      try {
-        writeSync(fd, `${JSON.stringify(checkpoint)}\n`);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
+      const created = recorded.length === 0;
+      appendJsonl(path, checkpoint, { mode: 0o600, sync: true });
       // A new journal's directory entry must be durable too, or a crash could lose the first checkpoint after it was acknowledged.
       if (created) {
         const dir = openSync(dirname(path), "r");

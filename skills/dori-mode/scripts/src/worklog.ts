@@ -1,20 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-  writeSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { appendJsonl } from "../../../../src/jsonl.ts";
 import { renderUntilStable, renderWorklog, WORKLOG_MARKER } from "./worklog-render.ts";
 
 export type WorklogItem = {
@@ -200,16 +188,7 @@ export class Worklog {
     mkdirSync(this.stateDir, { recursive: true });
     // Check before the append, so a refused render leaves the record unchanged too.
     this.ensureOwnedMarkdown();
-    const fd = openSync(this.path, "a+", 0o600);
-    try {
-      // A writer that stopped mid-record left no newline: start on a fresh line so only the torn line is damaged.
-      const size = fstatSync(fd).size;
-      const last = Buffer.alloc(1);
-      const torn = size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
-      writeSync(fd, `${torn ? "\n" : ""}${JSON.stringify(event)}\n`);
-    } finally {
-      closeSync(fd);
-    }
+    appendJsonl(this.path, event, { mode: 0o600 });
     const item = this.render().items.find((candidate) => candidate.id === event.id);
     if (!item) throw new WorklogError(`worklog item ${event.id} did not read back`);
     return item;

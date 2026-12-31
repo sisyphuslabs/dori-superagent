@@ -1,6 +1,7 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { appendJsonl, skipTorn } from "../../../../src/jsonl.ts";
 import { Checkpoints } from "./checkpoints.ts";
 import { fill } from "./config.ts";
 import { Reports } from "./reports.ts";
@@ -94,7 +95,7 @@ export class Supervision {
   private record(snapshot: UsageSnapshot): void {
     const path = this.costPath(snapshot.key);
     mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, `${JSON.stringify(snapshot)}\n`, { mode: 0o600 });
+    appendJsonl(path, snapshot, { mode: 0o600 });
   }
 
   private activity(lane: SupervisedLane): Promise<string> {
@@ -211,8 +212,15 @@ export class Supervision {
     const recorded = existsSync(path)
       ? readFileSync(path, "utf8")
           .split("\n")
-          .filter((line) => line.trim())
-          .map((line) => JSON.parse(line) as UsageSnapshot)
+          .flatMap((line, i) => {
+            if (!line.trim()) return [];
+            try {
+              return [JSON.parse(line) as UsageSnapshot];
+            } catch (error) {
+              if (skipTorn(path, i, line)) return [];
+              throw new Error(`${path}:${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+            }
+          })
           .findLast((entry) => entry.final === true)
       : undefined;
     if (recorded) return recorded;
