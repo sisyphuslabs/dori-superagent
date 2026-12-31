@@ -136,6 +136,8 @@ async function pull(
 }
 
 function ask(d: Deps, run: LoopRun): void {
+  // With no lead nobody hears the question, and a question stamped as asked is not asked again.
+  if (!d.store.roles().lead) return;
   const now = d.now();
   for (const item of d.store.items()) {
     if (item.status !== "open" || !item.decision) continue;

@@ -14,7 +14,7 @@ An item that needs a person carries a `decision` (the question). While it is set
 1. Sync. A running item whose lane is done becomes done. One whose lane was lost, or whose lane record is missing, goes back to open with one more attempt, and after 2 such attempts it gets a decision ("retry, re-brief or drop?"). One whose lane is READY with a merged PR becomes done. An open item imported from an issue that is now closed is dropped.
 2. Audit. Read-only checks: a working or waiting lane whose last start or report is 3 hours old (the duty loop polling a busy pane does not count as a report), a READY lane not closed after 2 hours, a lane whose pane is gone.
 3. Pull. Free slots = `--max-lanes` (default 3) minus open lanes, and at most `--max-starts` (default 2) per run. Nothing starts when the 1-minute load is above the core count (or `--max-load`) or available memory is under 10% (on macOS the kernel's available-memory level, `kern.memorystatus_level`, because free pages alone sit near zero there). Candidates are open items with no decision, ordered by priority (1 first), then age, then id.
-4. Ask. Each open decision is asked once through the lead as a `[DECIDE <id>]` line, with at most one reminder after 6 hours.
+4. Ask. Each open decision is asked once through the lead as a `[DECIDE <id>]` line, with at most one reminder after 6 hours. With no lead registered nothing is asked: the question waits for the first run that has one.
 5. Record and report. The run is written to `loop/runs/<time>.json` (the newest 168 are kept) and `loop/last-run.json`, then one `[LOOP ...]` message goes to the lead: lanes against the limit, backlog counts, host load and memory, and each non-empty section.
 
 ## Safety

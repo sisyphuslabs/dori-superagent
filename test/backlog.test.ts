@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { backlogAdd, backlogDecide, backlogDrop, backlogImport, importId } from "../src/backlog.ts";
 import { Refusal } from "../src/refusal.ts";
 import { HOUR, loopTick } from "../src/loop.ts";
+import { href } from "./fake.ts";
 import { setup } from "./loop-setup.ts";
 
 describe("backlog", () => {
@@ -103,6 +104,17 @@ describe("hardening", () => {
     const run = await tick();
     expect(run.synced[0]).toBe("ghost reopened (lane record missing, attempt 1)");
     expect(d.store.item("ghost")!.status).not.toBe("done");
+  });
+
+  test("a question is not marked asked while no lead is registered; the first run with a lead asks it", async () => {
+    const { d, lead, add, tick } = setup({ lead: false });
+    add("needs-q", { decision: "ship to all users?" });
+    expect((await tick()).asked).toEqual([]);
+    expect(d.store.item("needs-q")!.askedAt).toBeUndefined();
+    d.store.setRole("lead", href("w1:p1"));
+    expect((await tick()).asked).toEqual([expect.stringMatching(/^\[DECIDE needs-q\] ship to all users\?/)]);
+    expect(lead.received.at(-1)).toContain("[DECIDE needs-q]");
+    expect((await tick()).asked).toEqual([]);
   });
 
   test("lost lanes and failed starts are counted apart, so a question never states a mixed count", async () => {
