@@ -7,6 +7,7 @@ import { laneCommands } from "./cli-lanes.ts";
 import { memory } from "./cli-memory.ts";
 import { messengerCommands, messengerErrors } from "./cli-messenger.ts";
 import { opsCommands } from "./cli-ops.ts";
+import { service } from "./cli-service.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
@@ -52,6 +53,9 @@ const USAGE = `dori <command> [options]
                                        close now (Done signals must read back live); an optional lesson never blocks it
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status
+  service install | uninstall | status run the services of services.json under launchd or systemd, and say which are down
+  service render --target launchd|systemd --out DIR [--home DIR]
+                                       write the files only; starts nothing
   watch                                long-running: emits LANE_* lines every 30 s
   freshness [--loop MIN]               nudge silent lanes, post their last report via hooks.threadReply
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
@@ -114,11 +118,15 @@ const flags = parseArgs({
     draft: { type: "string" },
     "if-changed": { type: "string" },
     open: { type: "boolean" },
+    target: { type: "string" },
+    out: { type: "string" },
+    home: { type: "string" },
   },
 });
 
 const commands: Readonly<Record<string, Command>> = {
   memory,
+  service,
   ...journalCommands,
   ...laneCommands,
   ...opsCommands,

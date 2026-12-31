@@ -7,6 +7,7 @@ import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from ".
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
 import { laneProcesses, stopLeftovers } from "./lane-processes.ts";
+import { memoryKill, stopSlice } from "./lane-scope.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
 
@@ -16,6 +17,7 @@ export type FlowDeps = {
   readonly registry: Registry;
   readonly config: DoriConfig;
   readonly exists?: (path: string) => boolean;
+  readonly cgroupRoot?: string;
   readonly signalIo?: SignalIo;
   /** The session runtimes; built from `run`, `clock` and `config.runtime` when absent. */
   readonly rts?: ChosenRuntimes;
@@ -139,12 +141,15 @@ export const closeLane = async (
     cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
   }
   const ref = sessionOf(lane);
+  const slice = process.platform === "linux" ? lane.slice : undefined;
   if (ref) {
     const procs = await laneProcesses(runtimesOf(deps), deps.run, ref);
     const closed = await closeSession(deps, ref);
     cleanup.push(closed);
     if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
   }
+  const reason = memoryKill(lane);
+  if (slice) cleanup.push(await stopSlice(deps.run, slice.unit));
   const root = lane.cwd ?? deps.config.defaultCwd;
   for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd])).filter(exists)) {
     const r = await deps.run(["git", "-C", root, "worktree", "remove", wt]);
@@ -152,7 +157,7 @@ export const closeLane = async (
   }
   const at = iso(deps.clock);
   const receipt = { checks, note, cleanup };
-  await deps.registry.write(withStatus(lane, "closed", note, at, { closedAt: at, receipt }));
+  await deps.registry.write(withStatus(lane, "closed", note, at, { closedAt: at, receipt, ...(reason && { reason }) }));
   // A host session is resumed by any read that names it, so one read between its close and this write (a launch's
   // startup check) brings it back: close it once more now that every reader sees the lane closed.
   if (ref && AGENT_SESSION_KINDS.has(ref.runtime)) await closeSession(deps, ref);
@@ -202,10 +207,19 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<str
 
 export const watchTick = async (deps: FlowDeps): Promise<string[]> => {
   const out: string[] = [];
-  for (const listed of await deps.registry.list()) {
-    if (statusOf(listed) !== "done-claimed" || !listed.claim) continue;
-    let lane = listed;
-    const claim = listed.claim;
+  for (const listed of await deps.registry.open()) {
+    // Settling an earlier claim may have taken long enough for this lane to claim or close.
+    let lane = await deps.registry.read(listed.key);
+    if (!lane || statusOf(lane) === "closed") continue;
+    const reason = memoryKill(lane);
+    if (reason) {
+      lane = { ...lane, reason };
+      await deps.registry.write(lane);
+      const limit = reason === "memory limit" ? "the lane's memory limit" : "a shared memory limit";
+      out.push(`LANE_OOM ${lane.key} the kernel ended a process at ${limit}`);
+    }
+    if (statusOf(lane) !== "done-claimed" || !lane.claim) continue;
+    const claim = lane.claim;
     if (!claim.emitted) {
       out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
       lane = { ...lane, claim: { ...claim, emitted: true } };

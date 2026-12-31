@@ -39,6 +39,18 @@ const paneStatus = (status: string) => {
 };
 const escapes = () => world.calls.filter((c) => c[2] === "send-keys" && c[4] === "escape");
 
+test("pause and resume keep a newer OOM record than the caller saw", async () => {
+  const d = deps(T0);
+  await d.registry.write({ ...working, reason: "memory limit" });
+  paneSays("❯ ", "Goal paused\n❯ ");
+  const paused = await pauseLane(d, working, "wait");
+  expect(await stored()).toMatchObject({ status: "paused", reason: "memory limit" });
+  await d.registry.write({ ...paused.lane, reason: "shared memory limit" });
+  paneSays("Goal paused\n❯ ", "Goal active\n❯ ");
+  await resumeLane(d, paused.lane, "go");
+  expect(await stored()).toMatchObject({ status: "working", reason: "shared memory limit" });
+});
+
 test("a paused lane silent past the nudge and post times is neither nudged nor posted", async () => {
   await deps(T0).registry.write({ ...working, status: "paused" });
   world.screen = "[REPORT] waiting-lane | milestone | halfway\n❯ ";

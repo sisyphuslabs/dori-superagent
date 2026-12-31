@@ -32,6 +32,8 @@ export type Lane = {
   readonly done: string;
   readonly cwd?: string;
   readonly model?: string;
+  readonly slice?: { readonly unit: string; readonly events: string };
+  readonly reason?: "memory limit" | "shared memory limit";
   readonly worktrees?: readonly string[];
   readonly status?: LaneStatus;
   readonly claim?: Claim;
@@ -81,7 +83,7 @@ export const sessionFields = (ref: SessionRef): Pick<Lane, "sessionRef" | "pane"
   ...(ref.container ? { tab: ref.container } : {}),
 });
 
-const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>
+export const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>
   a !== undefined && a.runtime === b.runtime && a.id === b.id;
 
 export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
@@ -120,6 +122,12 @@ export class Registry {
     const tmp = `${this.path(lane.key)}.${process.pid}.tmp`;
     await Bun.write(tmp, JSON.stringify(lane, null, 1));
     renameSync(tmp, this.path(lane.key));
+  }
+
+  // A sweep can wait on a pane or hook while watch records an OOM or closes the lane.
+  async patchOpen(key: string, patch: Partial<Lane>): Promise<void> {
+    const current = await this.read(key);
+    if (current && statusOf(current) !== "closed") await this.write({ ...current, ...patch });
   }
 
   // Reading never creates the lanes directory (dori boot is read-only); write() creates it.

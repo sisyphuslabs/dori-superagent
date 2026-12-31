@@ -21,7 +21,7 @@ export const BRIEF_START = "<!-- dori launch: the brief starts below -->";
 const FOOTER_START = "<!-- dori launch: footer start -->";
 const FOOTER_END = "<!-- dori launch: footer end -->";
 
-// startLane writes the launch text over the brief before the tab exists, so a retry after a failed tab create reads a
+// launchLane writes the launch text over the brief before the tab exists, so a retry after a failed tab create reads a
 // brief that already has lessons and a footer. Rebuild from the text between the markers launch wrote, so a retry ships
 // what a first launch would. Only a file that ends with launch's footer is cut: the owner's text may quote the heading.
 export const originalBrief = (text: string): string => {
