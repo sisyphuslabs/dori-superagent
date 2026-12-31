@@ -101,12 +101,30 @@ export async function mergeGate(d: Deps, prId: string, opts: { dryRun?: boolean 
       throw new Refusal(`MERGE_REFUSED ${refused[1]}`);
     }
     if (opts.dryRun) return `MERGE_OK ${pr.id} head=${sha} (dry run)`;
-    await gh(d, ["pr", "merge", String(pr.number), "--repo", pr.repo, "--squash", "--match-head-commit", sha]);
+    const method = await mergeMethod(d, pr.repo);
+    await gh(d, ["pr", "merge", String(pr.number), "--repo", pr.repo, method, "--match-head-commit", sha]);
     d.usage.record({ name: "dori.merge_decided", outcome: "merged" });
     return `MERGED ${pr.id} head=${sha}`;
   } finally {
     release();
   }
+}
+
+/**
+ * The repository decides which merge methods it allows; prefer a merge commit, then squash, then rebase.
+ * `gh repo view` reads them through GraphQL, which any reader can see (the REST allow_* fields need admin).
+ */
+async function mergeMethod(d: Deps, repo: string): Promise<"--merge" | "--squash" | "--rebase"> {
+  const fields = "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed";
+  const s = JSON.parse(await gh(d, ["repo", "view", repo, "--json", fields])) as {
+    mergeCommitAllowed?: boolean;
+    squashMergeAllowed?: boolean;
+    rebaseMergeAllowed?: boolean;
+  };
+  if (s.mergeCommitAllowed === true) return "--merge";
+  if (s.squashMergeAllowed === true) return "--squash";
+  if (s.rebaseMergeAllowed === true) return "--rebase";
+  throw new Error(`${repo} reports no allowed merge method (${fields})`);
 }
 
 async function gateRefusal(d: Deps, pr: PrRef, sha: string): Promise<[MergeOutcome, string] | undefined> {
