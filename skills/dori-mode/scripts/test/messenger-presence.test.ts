@@ -158,3 +158,18 @@ test("Discord presence identifies as online after hello, heartbeats with the las
   expect(closed).toBe(true);
   expect(t.live.size).toBe(0);
 });
+
+test("a machine that gave the right away closes its line and leaves the shown state to the other one", async () => {
+  const { http, seen } = fakeHttp(() =>
+    ok({ ok: true, primary_websocket_url: "wss://slack.test/", routing_context: "r" }),
+  );
+  let open = true;
+  const line = { isOpen: () => open, send: () => {}, close: () => void (open = false) };
+  const p = slackPresence(new Slack(http, sleeps().clock, { token: "t" }), () => line, { token: "t", cookie: "c" });
+  expect(await p.hold()).toBe("opened");
+  p.wait();
+  expect(open).toBe(false);
+  expect(seen.map((r) => r.url.split("/").at(-1))).toEqual(["users.setPresence", "client.getWebSocketURL"]);
+  open = true;
+  expect(await p.hold()).toBe("opened");
+});

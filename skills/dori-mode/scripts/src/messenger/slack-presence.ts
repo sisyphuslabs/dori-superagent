@@ -47,9 +47,13 @@ export const slackPresence = (
       });
       return "opened";
     },
-    async release(): Promise<void> {
+    /** Only the line closes: the account is shown as the machine that answers wants it. */
+    wait(): void {
       line?.close();
       line = null;
+    },
+    async release(): Promise<void> {
+      this.wait();
       await slack.setPresence("away");
     },
   };

@@ -221,3 +221,11 @@ test("a sample that keeps going stale makes the job wait instead of claiming on 
   expect(logs[0]).toContain("memory unknown");
   expect(logs[0]).toEndWith("host sample took over 1000 ms 3 times");
 });
+
+test("a wait for the lock gives up at its deadline without running the section", async () => {
+  let ran = false;
+  const refused = () => () => -1;
+  const wait = underLock(state.dir, () => void (ran = true), refused, 0);
+  await expect(wait).rejects.toThrow(HeavyAdmissionError);
+  expect(ran).toBe(false);
+});

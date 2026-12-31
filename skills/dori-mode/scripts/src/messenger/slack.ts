@@ -1,3 +1,4 @@
+import type { AnswerRight } from "../answer-right.ts";
 import type { Clock } from "../run.ts";
 import { guardText, type Http, MessengerError, withBackoff } from "./http.ts";
 import type { ThreadLedger } from "./thread-ledger.ts";
@@ -10,6 +11,14 @@ export type Posted = { readonly channel: string; readonly ts: string };
  * (#180, measured against the live API both ways). Their parameters are flat strings and numbers, which a form can carry.
  */
 const FORM_METHODS: ReadonlySet<string> = new Set(["conversations.replies", "files.getUploadURLExternal", "bots.info"]);
+const READ_METHODS: ReadonlySet<string> = new Set([
+  "auth.test",
+  "bots.info",
+  "client.counts",
+  "client.getWebSocketURL",
+  "conversations.replies",
+  "subscriptions.thread.getView",
+]);
 
 const asForm = (params: Record<string, unknown>): string =>
   new URLSearchParams(
@@ -25,6 +34,7 @@ export class Slack {
     private readonly auth: SlackAuth,
     private readonly base = "https://slack.com/api",
     private readonly ledger?: ThreadLedger,
+    private readonly right?: Pick<AnswerRight, "write">,
   ) {}
 
   private headers(json: boolean): Record<string, string> {
@@ -35,10 +45,17 @@ export class Slack {
     };
   }
 
+  /** Every call to the Web API goes through here, so a machine without the answer right cannot write by any command. */
   async call(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const send = () => this.request(method, params);
+    return this.right && !READ_METHODS.has(method) ? this.right.write(send) : send();
+  }
+
+  private async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     const form = FORM_METHODS.has(method);
     const res = await withBackoff(this.http, this.clock, {
       method: "POST",
+      replayable: READ_METHODS.has(method),
       url: `${this.base}/${method}`,
       headers: form
         ? { ...this.headers(false), "Content-Type": "application/x-www-form-urlencoded; charset=utf-8" }

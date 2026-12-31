@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import { Discord } from "../src/messenger/discord.ts";
 import {
+  fetchHttp,
   type Http,
   type HttpRequest,
   type HttpResponse,
   MessengerError,
+  timeoutOf,
   UnsafeMessageError,
+  withBackoff,
 } from "../src/messenger/http.ts";
 import { Slack } from "../src/messenger/slack.ts";
 import { htmlTable, startThinking, Telegram, THINKING } from "../src/messenger/telegram.ts";
@@ -154,4 +157,81 @@ test("Discord messages are sent without pinging anyone and edited in place; thre
     "POST /channels/C1/messages/M1/threads",
     "PATCH /channels/T1",
   ]);
+});
+
+for (const platform of ["discord", "slack", "telegram"] as const) {
+  test(platform + " never repeats a message after a server error, even after rate limiting", async () => {
+    const { http, seen } = fakeHttp((_, n) => {
+      if (n === 1) return ok({}, 429, { "retry-after": "1" });
+      if (n === 2) return ok({ ok: false }, 503);
+      return ok({ ok: true, id: "123", channel: "C1", ts: "123.4", result: { message_id: 42 } });
+    });
+    const { clock, waited } = sleeps();
+    const post = () => {
+      switch (platform) {
+        case "slack":
+          return new Slack(http, clock, { token: "fixture" }).post("C1", "once");
+        case "discord":
+          return new Discord(http, clock, "fixture").send("C1", "once");
+        case "telegram":
+          return new Telegram(http, clock, "fixture").send({ chatId: 1 }, "once");
+      }
+    };
+    await expect(post()).rejects.toThrow(/HTTP 503: outcome uncertain/);
+    expect(seen).toHaveLength(2);
+    expect(waited).toEqual([1000]);
+  });
+}
+
+test("Telegram rejects an HTTP error even if an intermediary returns a success-shaped body", async () => {
+  const { http, seen } = fakeHttp(() => ok({ ok: true, result: { message_id: 42 } }, 502));
+  await expect(new Telegram(http, sleeps().clock, "fixture").send({ chatId: 1 }, "once")).rejects.toBeInstanceOf(
+    MessengerError,
+  );
+  expect(seen).toHaveLength(1);
+});
+
+test("GET and read-only RPCs carried by POST still back off and retry", async () => {
+  const { http, seen } = fakeHttp((_, n) => (n % 2 === 1 ? ok({}, 503) : ok({ ok: true, result: [] })));
+  const { clock, waited } = sleeps();
+  await new Discord(http, clock, "fixture").call("GET", "/users/@me");
+  await new Telegram(http, clock, "fixture").call("getUpdates", {});
+  await new Slack(http, clock, { token: "fixture" }).call("conversations.replies", {});
+  expect(seen).toHaveLength(6);
+  expect(waited).toEqual([1000, 1000, 1000]);
+});
+
+test("a post to a server that never answers, or stops halfway, ends as uncertain at its time limit", async () => {
+  using silent = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    fetch: (req) =>
+      req.url.endsWith("/half")
+        ? new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"ok":')) }))
+        : new Promise<Response>(() => {}),
+  });
+  for (const path of ["", "half"]) {
+    const post = { method: "POST", url: silent.url.href + path, body: "{}", timeoutMs: 50 } as const;
+    await expect(withBackoff(fetchHttp, sleeps().clock, post)).rejects.toThrow(/^no answer within .*uncertain/);
+  }
+});
+
+test("a post that gets no answer in time is uncertain and is not sent again; a read says what happened", async () => {
+  const { http, seen } = fakeHttp(() => {
+    throw new DOMException("The operation timed out.", "TimeoutError");
+  });
+  const slack = new Slack(http, sleeps().clock, { token: "fixture" });
+  await expect(slack.post("C1", "once")).rejects.toThrow(/outcome uncertain/);
+  expect(seen).toHaveLength(1);
+  await expect(slack.call("conversations.replies", {})).rejects.toThrow(/^no answer within 15 s$/);
+});
+
+test("a long poll and a file get more time than a plain call", async () => {
+  const { http, seen } = fakeHttp(() => ok({ ok: true, result: [] }));
+  await new Telegram(http, sleeps().clock, "fixture").call("getUpdates", { timeout: 25 });
+  const [poll] = seen.map(timeoutOf);
+  const plain = timeoutOf({ method: "POST", url: "", body: "{}" });
+  expect(poll).toBeGreaterThan(25_000 + 5_000);
+  expect(timeoutOf({ method: "POST", url: "", body: new Uint8Array(1) })).toBeGreaterThan(60_000);
+  expect(plain).toBeLessThan(30_000);
 });
