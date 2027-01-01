@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, renameSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
@@ -99,6 +99,10 @@ export const withStatus = (
   history: [...(lane.history ?? []), { at, status, note }],
 });
 
+/** A history as a list. A record whose `history` is anything else (edited by hand) counts as having none. */
+const entries = (history: unknown): readonly HistoryEntry[] =>
+  Array.isArray(history) ? (history as HistoryEntry[]) : [];
+
 export class Registry {
   readonly dir: string;
   constructor(stateDir: string) {
@@ -114,12 +118,57 @@ export class Registry {
     return (await f.exists()) ? upgradeLane((await f.json()) as Lane) : null;
   }
 
-  // temp file + rename so a concurrent reader never sees a half-written lane
-  async write(lane: Lane): Promise<void> {
+  /** The stored record's history: empty when no record is stored yet, or the stored one is not a readable lane. */
+  private storedHistory(key: string): readonly HistoryEntry[] {
+    let text: string;
+    try {
+      text = readFileSync(this.path(key), "utf8");
+    } catch (e) {
+      // Only a missing file means there is nothing to compare with; any other read failure stops the write.
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+    try {
+      return entries((JSON.parse(text) as Lane).history);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Writes the lane, unless the stored record changed status after this copy was read: then nothing is written and the
+   * answer is false. Every status change appends to `history`, so a copy whose history does not start with the stored
+   * one would undo someone else's claim, objection, pause or close. The check, the temp file and the rename have no
+   * await between them, which keeps other work of this process out; it is not a lock between processes. temp file +
+   * rename so a concurrent reader never sees a half-written lane.
+   */
+  async write(lane: Lane): Promise<boolean> {
     mkdirSync(this.dir, { recursive: true });
+    const stored = this.storedHistory(lane.key);
+    if (!Bun.deepEquals(entries(lane.history).slice(0, stored.length), stored)) return false;
     const tmp = `${this.path(lane.key)}.${process.pid}.tmp`;
-    await Bun.write(tmp, JSON.stringify(lane, null, 1));
+    writeFileSync(tmp, JSON.stringify(lane, null, 1));
     renameSync(tmp, this.path(lane.key));
+    return true;
+  }
+
+  /**
+   * Reads the stored lane (`lane` stands in only when nothing is stored) and writes `to` applied to it, again each time
+   * someone else changed its status between that read and the write. `stop` names a lane that must be left alone; its
+   * word is then the answer instead of the lane as written.
+   */
+  async change<Stop extends string>(
+    lane: Lane,
+    to: (current: Lane) => Lane,
+    stop: (current: Lane) => Stop | null,
+  ): Promise<Lane | Stop> {
+    for (;;) {
+      const current = (await this.read(lane.key)) ?? lane;
+      const word = stop(current);
+      if (word) return word;
+      const next = to(current);
+      if (await this.write(next)) return next;
+    }
   }
 
   // Reading never creates the lanes directory (dori boot is read-only); write() creates it.

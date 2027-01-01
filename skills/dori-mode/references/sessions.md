@@ -43,7 +43,7 @@ Work no script can check (a design review, a judgement call) stays in the lane's
 
 ## The registry
 
-One JSON file per lane under `<stateDir>/lanes/`, written atomically (temp file + rename), so two writers never leave a half-written file. Each lane records:
+One JSON file per lane under `<stateDir>/lanes/`, written atomically (temp file + rename), so two writers never leave a half-written file. A write is refused unless the stored record's `history` is the beginning of the written one's: a slow writer working from a copy read before another status change does not undo the claim, objection, pause or close that is on record by then. Writes that leave the history alone are still last-writer-wins among themselves. It is a check right before the rename, not a lock between processes, so a change that lands between the check and the rename can still be lost. Each lane records:
 
 | Field | Meaning |
 |---|---|

@@ -18,6 +18,8 @@ const PAUSABLE: ReadonlySet<LaneStatus> = new Set(["working", "not-done"]);
 const PAUSED_SHOWN = /^\s*(?:Goal paused|cannot update goal: no goal exists)\s*$/gm;
 const RESUMED_SHOWN = /^\s*(?:Goal active|cannot update goal: no goal exists)\s*$/gm;
 const READ_BACK_TRIES = 8;
+// The goal command already took effect in the pane when the record turns out to be newer than the copy in hand.
+const CHANGED = "the lane changed status meanwhile and its record is left as stored; read it before trying again";
 
 const count = (screen: string, shown: RegExp): number => screen.match(shown)?.length ?? 0;
 
@@ -70,7 +72,9 @@ export const pauseLane = async (deps: FlowDeps, lane: Lane, note: string): Promi
     pausedSeenWorking: undefined,
     lastFreshnessNote: undefined,
   });
-  await deps.registry.write(paused);
+  // Refused when the lane changed status while its goal was being paused: `lane` is no longer what is stored.
+  if (!(await deps.registry.write(paused)))
+    return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} goal paused, but ${CHANGED}`], code: 3 };
   const rts = runtimesOf(deps);
   const running = (await statusLookup(rts, ref)).status === "working";
   if (running) await rts.for(ref).keys(ref, ["escape"]);
@@ -98,7 +102,8 @@ export const resumeLane = async (deps: FlowDeps, lane: Lane, note: string): Prom
     pausedSeenWorking: undefined,
     lastFreshnessNote: undefined,
   });
-  await deps.registry.write(resumed);
+  if (!(await deps.registry.write(resumed)))
+    return { lane, lines: [`RESUME_UNVERIFIED ${lane.key} goal resumed, but ${CHANGED}`], code: 3 };
   return { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed`], code: 0 };
 };
 
