@@ -2,8 +2,12 @@
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { runBuild } from "./builds.ts";
+import { runFleet } from "./cli-fleet.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
-import { status, up } from "./cli-up.ts";
+import { runModel } from "./cli-models.ts";
+import { runNote } from "./cli-notes.ts";
+import { statusAsync, up } from "./cli-up.ts";
+import { runVault } from "./cli-vault.ts";
 import { done, ready, report, startLane } from "./lanes.ts";
 import { mergeGate, review } from "./gate.ts";
 import { need, one, parse, textOf, USAGE } from "./cli-args.ts";
@@ -12,6 +16,7 @@ import { ConfigError, hooksSettled } from "./hooks.ts";
 import { send, type SendResult } from "./inbox.ts";
 import { dropQueued, inboxList, releaseHeld, sendToShell } from "./inbox-held.ts";
 import { Refusal } from "./refusal.ts";
+import { WORK_PROFILES, type WorkProfile } from "./models.ts";
 import { runMigrate } from "./migrate.ts";
 import { refText } from "./refs.ts";
 import { ConfigError as RuntimeConfigError, RuntimeChoiceError } from "./runtime/select.ts";
@@ -19,24 +24,12 @@ import { parseRef } from "./runtime/types.ts";
 import { requirePlacement } from "./placement.ts";
 import type { Role } from "./store-types.ts";
 
-const COMMANDS = new Set([
-  "up",
-  "role",
-  "start",
-  "report",
-  "ready",
-  "send",
-  "inbox",
-  "duty",
-  "review",
-  "merge",
-  "done",
-  "status",
-  "loop",
-  "backlog",
-  "migrate",
-  "build",
-]);
+const COMMANDS = new Set(
+  (
+    "up role start report ready send inbox duty review merge done " +
+    "status loop backlog migrate build note vault fleet model"
+  ).split(" "),
+);
 
 /** Prints the line for a delivery that did not land now and returns the exit code: HELD 3, everything else 0. */
 function deliveryOutcome(result: SendResult | undefined, target: string): number {
@@ -80,13 +73,33 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
     case "start": {
       const cwd = one(a, "cwd");
       const workspace = one(a, "workspace");
+      const model = one(a, "model");
+      const rawProfile = one(a, "profile");
+      if (rawProfile !== undefined && !(WORK_PROFILES as readonly string[]).includes(rawProfile)) {
+        throw new Refusal(`--profile must be one of ${WORK_PROFILES.join(", ")}`);
+      }
+      const profile = rawProfile as WorkProfile | undefined;
+      const machine = one(a, "machine");
+      const fleetTag = one(a, "fleet-tag");
+      const vaultProxy = one(a, "vault-proxy") === "true";
       const brief = need(one(a, "brief"), "--brief");
       requirePlacement(brief);
       const lane = await startLane(d, need(x, "lane key"), brief, {
         ...(cwd !== undefined ? { cwd } : {}),
         ...(workspace !== undefined ? { group: workspace } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(profile !== undefined ? { profile } : {}),
+        ...(machine !== undefined ? { machine } : {}),
+        ...(fleetTag !== undefined ? { fleetTag } : {}),
+        ...(vaultProxy ? { vaultProxy: true } : {}),
       });
-      console.log(`STARTED ${lane.key} pane=${refText(lane.sessionRef)} brief=${lane.brief}`);
+      const suffix = [
+        ...(lane.machine ? [`machine=${lane.machine}`] : []),
+        ...(lane.model ? [`model=${lane.model}`] : []),
+      ].join(" ");
+      console.log(
+        `STARTED ${lane.key} pane=${refText(lane.sessionRef)} brief=${lane.brief}${suffix ? ` ${suffix}` : ""}`,
+      );
       return 0;
     }
     case "report": {
@@ -158,8 +171,16 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return runMigrate(d, a);
     case "build":
       return runBuild(d, a, x);
+    case "note":
+      return runNote(d, a, x);
+    case "vault":
+      return runVault(d, a, x);
+    case "fleet":
+      return runFleet(d, a, x);
+    case "model":
+      return runModel(d, a, x);
     case "status":
-      status(d);
+      await statusAsync(d, { json: one(a, "json") === "true", live: one(a, "live") === "true" });
       return 0;
     default:
       console.log(USAGE);

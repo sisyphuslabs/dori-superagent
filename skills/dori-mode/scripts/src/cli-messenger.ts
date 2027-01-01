@@ -156,6 +156,18 @@ const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
     told.add(message);
   };
   const self = await slackIdentity(slack, warn);
+  const rawOwners = process.env["DORI_SLACK_OWNER_IDS"];
+  let allowedUsers: ReadonlySet<string> | undefined;
+  if (rawOwners !== undefined) {
+    const ids = rawOwners
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (ids.length === 0) die("DORI_SLACK_OWNER_IDS is set but empty: list comma-separated Slack user IDs");
+    allowedUsers = new Set(ids);
+  } else {
+    warn("DORI_SLACK_OWNER_IDS is not set; accepting Slack messages from any workspace user");
+  }
   const restTo = opt("rest-to");
   if (restTo)
     try {
@@ -166,7 +178,7 @@ const inbound: Command = async ({ key, loopMinutes, config, opt }) => {
   console.log("INBOUND_READY slack");
   await every(minutes, async () => {
     writeInbound(
-      await pollSlackInbound(slack, ledger, { ...self, warn }),
+      await pollSlackInbound(slack, ledger, { ...self, ...(allowedUsers ? { allowedUsers } : {}), warn }),
       (line) => console.log(line),
       restTo ? (text) => appendFileSync(restTo, text) : undefined,
     );

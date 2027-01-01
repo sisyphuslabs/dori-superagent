@@ -6,6 +6,7 @@ import type { Deps } from "./harness.ts";
 import { Refusal } from "./refusal.ts";
 import { HOUR, loopTick, msUntilNext, summary } from "./loop.ts";
 import { acquire, release } from "./loop-lock.ts";
+import { watchMemory } from "./memory-watch.ts";
 
 export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<number> {
   if (x === "stop") {
@@ -36,6 +37,18 @@ export async function runDuty(d: Deps, a: Args, x: string | undefined): Promise<
     for (;;) {
       for (const e of await dutyTick(d))
         console.log(`DUTY ${[e.lane ?? e.pane, e.action].filter(Boolean).join(" ")}${e.detail ? `: ${e.detail}` : ""}`);
+      if (one(a, "watch-memory") === "true" && !d.store.stop("duty")) {
+        const model = one(a, "model");
+        try {
+          const watched = await watchMemory(d, {
+            ...(one(a, "rules-only") === "true" ? { rulesOnly: true } : {}),
+            ...(model ? { model } : {}),
+          });
+          for (const m of watched.nudges) console.log(`DUTY_MEMORY ${m.laneKey} ${m.noteId} ${m.delivery}: ${m.nudge}`);
+        } catch (e) {
+          console.error(`DUTY_MEMORY ERROR ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
       if (one(a, "once")) break;
       await Bun.sleep(interval);
     }

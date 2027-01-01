@@ -2,6 +2,8 @@
 // that needs no decision, ask the lead the open questions, and record the run. It never merges,
 // never pushes, never closes a pane and never edits a lane record. See docs/hourly-loop.md.
 import { log } from "./backlog.ts";
+import { DEFAULT_CONCURRENCY, mapConcurrent } from "./concurrency.ts";
+import { listMachines, pickMachine, probeFleet, type MachineProbe } from "./fleet.ts";
 import type { Deps } from "./harness.ts";
 import { tellLead } from "./inbox.ts";
 import { startLane } from "./lanes.ts";
@@ -28,28 +30,30 @@ async function ghState(d: Deps, kind: "pr" | "issue", repo: string, n: string): 
 }
 
 async function sync(d: Deps, run: LoopRun): Promise<void> {
-  for (const item of d.store.items()) {
+  const results = await mapConcurrent(d.store.items(), DEFAULT_CONCURRENCY, async (item) => {
+    const synced: string[] = [];
+    const findings: string[] = [];
     try {
       if (item.status === "running") {
         const lane = d.store.lane(item.id);
         if (lane?.status === "done") {
           item.status = "done";
           log(d, item, "done", "lane done");
-          run.synced.push(`${item.id} done (lane done)`);
+          synced.push(`${item.id} done (lane done)`);
         } else if (!lane || lane.status === "lost") {
           const why = lane ? "lane lost" : "lane record missing";
           item.status = "open";
           item.attempts += 1;
           if (item.attempts >= MAX_ATTEMPTS) item.decision = `${why} ${item.attempts} times; retry, re-brief or drop?`;
           log(d, item, "reopen", `${why}, attempt ${item.attempts}`);
-          run.synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
+          synced.push(`${item.id} reopened (${why}, attempt ${item.attempts})`);
         } else if (lane.status === "ready") {
           const m = lane.final?.evidence.map((e) => PR_RE.exec(e)).find(Boolean);
           if (m && (await ghState(d, "pr", m[1]!, m[2]!)) === "MERGED") {
             item.status = "done";
             log(d, item, "done", "PR merged");
-            run.synced.push(`${item.id} done (PR merged)`);
-            run.findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
+            synced.push(`${item.id} done (PR merged)`);
+            findings.push(`${item.id} READY and its PR merged: dori done ${item.id}`);
           }
         }
       } else if (item.status === "open" && item.source) {
@@ -57,30 +61,38 @@ async function sync(d: Deps, run: LoopRun): Promise<void> {
         if ((await ghState(d, "issue", repo!, n!)) === "CLOSED") {
           item.status = "dropped";
           log(d, item, "drop", "source issue closed");
-          run.synced.push(`${item.id} dropped (${item.source} closed)`);
+          synced.push(`${item.id} dropped (${item.source} closed)`);
         }
       }
     } catch (e) {
-      run.findings.push(`gh: ${e instanceof Error ? e.message : String(e)}`);
+      findings.push(`gh: ${e instanceof Error ? e.message : String(e)}`);
     }
+    return { synced, findings };
+  });
+  for (const r of results) {
+    run.synced.push(...r.synced);
+    run.findings.push(...r.findings);
   }
 }
 
 const isOpenLane = (status: string): boolean => status !== "done" && status !== "lost";
 
-async function pull(
-  d: Deps,
-  run: LoopRun,
-  maxLanes: number,
-  maxStarts: number,
-  maxLoad: number | undefined,
-  nonce: string,
-): Promise<void> {
+type PullCfg = { maxLanes: number; maxStarts: number; maxLoad?: number };
+
+function reserveMachine(probes: MachineProbe[], name: string): void {
+  const i = probes.findIndex((p) => p.name === name);
+  if (i < 0) return;
+  const p = probes[i]!;
+  const activeLanes = (p.activeLanes ?? 0) + 1;
+  const reason = activeLanes >= p.maxLanes ? `lanes full (${activeLanes}/${p.maxLanes})` : p.reason;
+  probes[i] = { ...p, activeLanes, eligible: p.eligible && activeLanes < p.maxLanes, ...(reason ? { reason } : {}) };
+}
+
+async function pull(d: Deps, run: LoopRun, { maxLanes, maxStarts, maxLoad }: PullCfg, nonce: string): Promise<void> {
   if (!d.store.roles().lead) {
     run.held.push("no lead pane registered");
     return;
   }
-  const host = d.host();
   const open = d.store.lanes().filter((l) => isOpenLane(l.status)).length;
   let starts = Math.max(0, Math.min(maxLanes - open, maxStarts));
   const candidates = d.store
@@ -93,14 +105,23 @@ async function pull(
       return !problem;
     })
     .sort((a, b) => a.priority - b.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  if (candidates.length > 0 && (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT)) {
-    run.held.push(
-      `host busy: load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`,
-    );
-    starts = 0;
+  const fleet = candidates.length > 0 && listMachines(d.store.root).length > 0 ? await probeFleet(d) : undefined;
+  if (fleet) {
+    const picked = pickMachine(fleet);
+    if (!picked.ok) {
+      run.held.push(`fleet busy/offline: ${picked.reason}`);
+      starts = 0;
+    }
+  } else if (candidates.length > 0) {
+    const host = d.host();
+    if (host.load1 > (maxLoad ?? host.cores) || host.memFreePct < MEM_FREE_MIN_PCT) {
+      run.held.push(
+        `host busy: load ${host.load1.toFixed(1)} (limit ${maxLoad ?? host.cores}), mem free ${host.memFreePct}%`,
+      );
+      starts = 0;
+    }
   }
-  // Each start attempt uses one of this run's slots, so a broken host costs at most `starts` failures per run.
-  // A failed item counts toward MAX_ATTEMPTS and then becomes a question, so it never blocks the items behind it.
+  // Each start attempt uses one slot; repeated failures become a decision instead of blocking items behind them.
   let tried = 0;
   for (; tried < Math.min(starts, candidates.length); tried++) {
     const item = candidates[tried]!;
@@ -108,8 +129,14 @@ async function pull(
       run.held.push("lock lost to another loop; no more starts this run");
       break;
     }
+    const picked = fleet ? pickMachine(fleet) : undefined;
+    if (picked && !picked.ok) {
+      run.held.push(`fleet busy/offline: ${picked.reason}`);
+      break;
+    }
+    const machine = picked?.ok ? picked.machine.name : undefined;
     try {
-      await startLane(d, item.id, item.brief, { cwd: item.cwd });
+      await startLane(d, item.id, item.brief, { cwd: item.cwd, ...(machine ? { machine } : {}) });
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const lane = d.store.lane(item.id);
@@ -123,16 +150,16 @@ async function pull(
       }
       run.findings.push(`${item.id} started in ${refText(lane.sessionRef)} but the lead was not told: ${why}`);
     }
+    if (fleet && machine) reserveMachine(fleet, machine);
     item.status = "running";
     log(d, item, "start", "lane opened by the hourly loop");
-    run.started.push(`${item.id} (p${item.priority})`);
+    run.started.push(machine ? `${item.id} (p${item.priority} @${machine})` : `${item.id} (p${item.priority})`);
   }
   const waiting = candidates.length - tried;
-  if (waiting > 0) {
+  if (waiting > 0)
     run.held.push(
       `${waiting} item(s) waiting: ${Math.max(0, maxLanes - open - run.started.length)} free of ${maxLanes} lanes, max ${maxStarts}/run`,
     );
-  }
 }
 
 function ask(d: Deps, run: LoopRun): void {
@@ -168,9 +195,7 @@ export function summary(run: LoopRun): string {
 
 /** One hourly pass. Skipped runs (stopped, locked, too soon) change nothing and write nothing. */
 export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
-  const interval = opts.interval ?? HOUR;
-  const maxLanes = opts.maxLanes ?? 3;
-  const maxStarts = opts.maxStarts ?? 2;
+  const { interval = HOUR, maxLanes = 3, maxStarts = 2 } = opts;
   const empty = { synced: [], findings: [], started: [], held: [], asked: [] };
   const stop = d.store.stop();
   if (stop) return { at: d.now(), skipped: `stopped: ${stop.reason}`, ...empty };
@@ -178,13 +203,13 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   if ("holder" in lock) return { at: d.now(), skipped: lock.holder, ...empty };
   try {
     const last = d.store.lastRun();
-    if (last && !opts.force && d.now() - last.at < interval) {
+    if (last && !opts.force && d.now() - last.at < interval)
       return { at: d.now(), skipped: `ran ${Math.floor((d.now() - last.at) / 60_000)}m ago`, ...empty };
-    }
     const run: LoopRun = { at: d.now(), synced: [], findings: [], started: [], held: [], asked: [] };
     await sync(d, run);
     await audit(d, run);
-    await pull(d, run, maxLanes, maxStarts, opts.maxLoad, lock.nonce);
+    const pullCfg: PullCfg = { maxLanes, maxStarts, ...(opts.maxLoad !== undefined ? { maxLoad: opts.maxLoad } : {}) };
+    await pull(d, run, pullCfg, lock.nonce);
     ask(d, run);
     const items = d.store.items();
     const running = new Set(items.filter((i) => i.status === "running").map((i) => i.id));
@@ -213,11 +238,7 @@ export async function loopTick(d: Deps, opts: LoopOpts = {}): Promise<LoopRun> {
   }
 }
 
-/**
- * How long to sleep: until the last stamp's next hour when that is still ahead (so runs keep their cadence after a
- * restart), otherwise a full interval. A stopped, locked-out or failing loop writes no stamp, so it waits an interval
- * between checks instead of spinning.
- */
+/** Sleep until the last stamp's next interval when ahead, otherwise a full interval. */
 export function msUntilNext(d: Deps, interval: number): number {
   const last = d.store.lastRun();
   const due = last ? last.at + interval - d.now() : 0;

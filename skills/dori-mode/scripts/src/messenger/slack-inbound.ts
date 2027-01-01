@@ -1,3 +1,4 @@
+import { screenInboundText } from "./firewall.ts";
 import { MessengerError } from "./http.ts";
 import type { Slack } from "./slack.ts";
 import { fromOtherSlackIdentity, type SlackIdentity } from "./slack-identity.ts";
@@ -28,6 +29,10 @@ type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly m
 
 export type InboundOptions = SlackIdentity & {
   readonly threadsViewLimit?: number;
+  /** When set, only messages authored by one of these Slack user IDs are emitted. */
+  readonly allowedUsers?: ReadonlySet<string>;
+  /** When true and allowedUsers is unset, tag inbound messages as untrusted data. */
+  readonly tagUntrusted?: boolean;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
 };
@@ -67,8 +72,11 @@ export const splitInbound = (all: readonly Inbound[]): { readonly priority: Inbo
   rest: all.filter((i) => !PRIORITY.has(i.source)),
 });
 
-export const formatSlackInbound = (i: Inbound): string =>
-  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
+export const formatSlackInbound = (i: Inbound): string => {
+  const screened = screenInboundText(i.text ?? "").text.slice(0, 200);
+  const head = `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"}`;
+  return `${head} ${JSON.stringify(screened)}`;
+};
 
 /**
  * Prints one poll's lines, priority first. With `rest`, the other lines go there in one write; if that write fails they
@@ -106,7 +114,12 @@ export const pollSlackInbound = async (
     seen.add(k);
     out.push(i);
   };
-  const fromOthers = (m: Msg) => fromOtherSlackIdentity(m, opts);
+  const fromOthers = (m: Msg) =>
+    fromOtherSlackIdentity(m, opts) && (opts.allowedUsers === undefined || (!!m.user && opts.allowedUsers.has(m.user)));
+  const isTrusted = (user: string | undefined): boolean =>
+    opts.allowedUsers !== undefined ? !!user && opts.allowedUsers.has(user) : opts.tagUntrusted !== true;
+  const screenText = (text: string | undefined, user: string | undefined): string | undefined =>
+    text === undefined ? undefined : screenInboundText(text, { trustedSender: isTrusted(user) }).text;
 
   const limit = opts.threadsViewLimit ?? 20;
   const view = (await userTokenOnly(
@@ -123,7 +136,14 @@ export const pollSlackInbound = async (
     if (!channel) continue;
     for (const m of t.unread_replies ?? []) {
       if (!m.ts || !fromOthers(m)) continue;
-      add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
+      add({
+        source: "threads-view",
+        channel,
+        ts: m.ts,
+        threadTs: m.thread_ts,
+        user: m.user,
+        text: screenText(m.text, m.user),
+      });
       if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
@@ -141,7 +161,14 @@ export const pollSlackInbound = async (
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
       if (fromOthers(m))
-        add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
+        add({
+          source: "own-thread",
+          channel: t.channel,
+          ts: m.ts,
+          threadTs: t.rootTs,
+          user: m.user,
+          text: screenText(m.text, m.user),
+        });
     }
     if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
   }

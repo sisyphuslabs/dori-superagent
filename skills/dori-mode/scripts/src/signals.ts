@@ -10,6 +10,18 @@ export type Check = { readonly signal: string; readonly ok: boolean; readonly de
 export type SignalIo = { readonly http?: Http; readonly cwd?: string; readonly home?: string };
 
 export const COMMAND_TIMEOUT_MS = 120_000;
+const URL_TIMEOUT_MS = 30_000;
+const URL_MAX_BYTES = 2 * 1024 * 1024;
+const SCRUBBED_SIGNAL_ENV = new Set([
+  "DORI_SLACK_TOKEN",
+  "DORI_SLACK_COOKIE",
+  "DORI_SLACK_TOKEN_FILE",
+  "DORI_TELEGRAM_TOKEN",
+  "DORI_DISCORD_TOKEN",
+]);
+
+const signalCommandEnv = (env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !SCRUBBED_SIGNAL_ENV.has(k)));
 
 const publishedVersions = (out: string): unknown[] => {
   try {
@@ -28,7 +40,7 @@ const resolvePath = (p: string, io: SignalIo): string => {
 const dig = (v: unknown, path: readonly (string | number)[]): { readonly found: boolean; readonly value: unknown } => {
   let cur = v;
   for (const k of path) {
-    if (cur === null || typeof cur !== "object" || !(k in (cur as object))) return { found: false, value: undefined };
+    if (cur === null || typeof cur !== "object" || !Object.hasOwn(cur, k)) return { found: false, value: undefined };
     cur = (cur as Record<string | number, unknown>)[k];
   }
   return { found: true, value: cur };
@@ -71,7 +83,11 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       };
     }
     case "command": {
-      const r = await run(sig.argv, { ...(io.cwd ? { cwd: io.cwd } : {}), timeoutMs: COMMAND_TIMEOUT_MS });
+      const r = await run(sig.argv, {
+        ...(io.cwd ? { cwd: io.cwd } : {}),
+        env: signalCommandEnv(process.env),
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      });
       if (r.code !== 0)
         return { signal: s, ok: false, detail: `exit ${r.code}: ${short(r.err || r.out) || "no output"}` };
       if (sig.stdout && !sig.stdout.test(r.out))
@@ -117,7 +133,12 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
     case "url": {
       let res: { readonly status: number; readonly body: string };
       try {
-        res = await (io.http ?? fetchHttp)({ method: "GET", url: sig.url });
+        res = await (io.http ?? fetchHttp)({
+          method: "GET",
+          url: sig.url,
+          timeoutMs: URL_TIMEOUT_MS,
+          maxBytes: URL_MAX_BYTES,
+        });
       } catch (e) {
         return { signal: s, ok: false, detail: `request failed: ${short(String(e))}` };
       }

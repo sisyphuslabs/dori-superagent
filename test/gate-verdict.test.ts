@@ -72,13 +72,24 @@ describe("review verdict parsing", () => {
     }
   });
 
-  test("plain lines keep last-match; a plain/decorated conflict and a nonzero exit never write a receipt", async () => {
+  test("conflicting plain or decorated verdicts and a nonzero exit never write a receipt", async () => {
     const { w, d } = setup();
     gh(w, []);
-    w.reviewer = () => ({ code: 0, stdout: "Example:\nVERDICT: BLOCK\n\nVERDICT: CLEAR" });
-    expect((await review(d, "o/r#50")).verdict).toBe("CLEAR");
-    w.reviewer = () => ({ code: 0, stdout: "VERDICT: BLOCK\nVERDICT:CLEAR" });
-    expect((await review(d, "o/r#53")).verdict).toBe("CLEAR");
+    for (const [i, stdout] of [
+      "Example:\nVERDICT: BLOCK\n\nVERDICT: CLEAR",
+      "VERDICT: BLOCK\nVERDICT:CLEAR",
+    ].entries()) {
+      w.reviewer = () => ({ code: 0, stdout });
+      const pr = `o/r#${50 + i * 3}`;
+      const plainConflict: unknown = await review(d, pr).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(plainConflict instanceof Error ? plainConflict.message : "").toContain(
+        "conflicting verdicts (BLOCK and CLEAR)",
+      );
+      expect(d.store.receipt(pr, head)).toBeUndefined();
+    }
     w.reviewer = () => ({ code: 0, stdout: "VERDICT: BLOCK\n  VERDICT: CLEAR" });
     expect((await review(d, "o/r#54")).verdict).toBe("BLOCK");
     w.reviewer = () => ({

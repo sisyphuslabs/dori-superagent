@@ -148,6 +148,7 @@ test("Discord messages are sent without pinging anyone and edited in place; thre
   expect(await dc.startThread("C1", "M1", "[working] fix login")).toBe("T1");
   await dc.setThread("T1", { name: "[done] fix login", archived: true });
   expect(JSON.parse(String(seen[0]?.body)).allowed_mentions).toEqual({ parse: [] });
+  expect(JSON.parse(String(seen[1]?.body)).allowed_mentions).toEqual({ parse: [] });
   expect(seen.map((r) => `${r.method} ${r.url.replace("https://discord.com/api/v10", "")}`)).toEqual([
     "POST /channels/C1/messages",
     "PATCH /channels/C1/messages/M1",

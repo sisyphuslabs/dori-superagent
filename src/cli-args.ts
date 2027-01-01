@@ -4,7 +4,8 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
 
   dori up [--cwd DIR]                         open lead, duty, duty loop and hourly loop sessions
   dori role <lead|duty> [REF]                 register a session (w1:p3, herdr:w1:p3, hc:t7) as lead or duty (default: this one)
-  dori start <key> --brief FILE [--cwd DIR]   open a lane: new tab, omo session, brief + lane rules
+  dori start <key> --brief FILE [--cwd DIR] [--model M] [--profile P] [--machine M] [--fleet-tag T] [--vault-proxy]
+                                              open a lane: new tab, omo session, brief + lane rules
   dori report <key> --text T [--status working|waiting]
   dori ready <key> --text T --evidence LINK [--evidence LINK ...]
   dori send <lead|duty|key|pane> --text T     deliver now, or queue until the pane's agent is idle
@@ -14,7 +15,8 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
   dori inbox resend <pane|role|key> <index>   release a held entry: the next flush delivers it
   dori inbox drop <pane|role|key> <index>     throw away a queued entry: it never reached the pane and never will
                   [--all]                     throw away every queued entry of the inbox; held and typed entries stay
-  dori duty [--once] [--interval SECONDS]     flush inboxes, nudge idle lanes, escalate, detect lost lanes
+  dori duty [--once] [--interval SECONDS] [--watch-memory] [--rules-only]
+                                              flush inboxes, nudge idle lanes, escalate, detect lost lanes
   dori duty stop [--text WHY] | resume | status   kill switch
   dori loop [--once] [--interval S] [--max-lanes N] [--max-starts N] [--max-load L] [--force]
                                               hourly: sync backlog, audit missed work, start the next item, ask decisions
@@ -36,7 +38,23 @@ export const USAGE = `dori - a proactive multi-session harness on herdr or hc + 
                                               hand a build to the owner: download privately into
                                               MACHINE's Downloads and check sha256; refused without a complete
                                               pass for the same version, commit, platform and artifact sha256
-  dori status
+  dori note add <id> [--text T] [--scope global|repo:<name>|lane:<key>] [--tags a,b] [--json]
+                                              store or update a memory note
+  dori note list [--scope S] [--all] [--json] list active (or all) memory notes
+  dori note show <id> [--json]                show a memory note
+  dori note retire <id>                       retire a memory note
+  dori note watch [--lane K] [--model M] [--rules-only] [--dry-run] [--json]
+                                              match memory notes against open lanes and nudge when relevant
+  dori vault set <id> --origin ORIGIN [--origin ...] [--path /p] [--kind api-key|token|sign-in|note]
+                 [--label L] [--header H] [--prefix P] [--value-env VAR] [--json]
+  dori vault list [--all] [--json] | grant <id> --origin ORIGIN [--path /p] [--json] | revoke <id> [--json]
+  dori vault audit [--limit N] [--json] | proxy [--json]
+  dori vault fetch <id> <url> [--method M] [--header "K: V"] [--data BODY] [--json]
+  dori fleet add <name> [--local] [--max-lanes N] [--min-mem PCT] [--max-load L] [--tags a,b] [--disabled] [--json]
+  dori fleet list [--json] | remove <name> | probe [--tag T] [--json] | pick [--tag T] [--json]
+  dori model add <id> --provider P --model M [--base-url URL] [--vault-secret SID] [--effort E] [--profile P] [--json]
+  dori model list [--json] | remove <id> | order <ids> | enable <id> | disable <id> | cooldown <id> --seconds S | clear <id> | resolve [--profile P] [--json]
+  dori status [--json] [--live]
 
 --text may be omitted to read the message from stdin.
 send, report and ready exit 3 and print HELD <target> when the delivery may or may not have reached the pane:
@@ -47,7 +65,22 @@ export type Args = { pos: string[]; flags: Map<string, string[]> };
 
 // Flags that never take a value. Every other flag takes the next argument verbatim, even one starting with "--", so a
 // relayed value such as `--from "$SENDER"` or `--text "$MSG"` can never turn into a flag like --to-shell (#66).
-const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["once", "force", "dry-run", "to-shell", "all", "resume", "help"]);
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
+  "once",
+  "force",
+  "dry-run",
+  "to-shell",
+  "all",
+  "resume",
+  "help",
+  "json",
+  "live",
+  "rules-only",
+  "watch-memory",
+  "local",
+  "disabled",
+  "vault-proxy",
+]);
 
 export function parse(argv: readonly string[]): Args {
   const pos: string[] = [];

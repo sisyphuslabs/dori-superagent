@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { INBOX_LOCK_STALE_MS } from "./store-types.ts";
@@ -43,39 +44,62 @@ function lockStale(path: string, content: string, now: number, staleMs: number):
   return now - at > staleMs;
 }
 
+function releaseLock(path: string, mine: string, nonce: string): void {
+  const aside = `${path}.release.${nonce}`;
+  try {
+    renameSync(path, aside);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
+  if (readOrUndefined(aside) !== mine) {
+    try {
+      linkSync(aside, path);
+    } catch {
+      // a newer holder already took the path
+    }
+  }
+  rmSync(aside, { force: true });
+}
+
 /** Creates an exclusive lock and returns its release, or undefined while another live holder has it. */
 export function takeLock(path: string, now: number, staleMs: number): (() => void) | undefined {
-  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: now });
-  for (let tries = 0; tries < 2; tries++) {
-    try {
-      writeFileSync(path, mine, { flag: "wx" });
-      return () => {
-        if (readOrUndefined(path) === mine) rmSync(path, { force: true });
-      };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-    }
-    const seen = readOrUndefined(path);
-    if (seen === undefined) continue;
-    if (!lockStale(path, seen, now, staleMs)) return undefined;
-    const aside = `${path}.${process.pid}.stale`;
-    try {
-      renameSync(path, aside);
-    } catch {
-      continue;
-    }
-    if (readOrUndefined(aside) !== seen) {
+  const nonce = randomUUID();
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: now, nonce });
+  const tmp = `${path}.${nonce}`;
+  writeFileSync(tmp, mine);
+  try {
+    for (let tries = 0; tries < 2; tries++) {
       try {
-        linkSync(aside, path);
+        linkSync(tmp, path);
+        return () => releaseLock(path, mine, nonce);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+      const seen = readOrUndefined(path);
+      if (seen === undefined) continue;
+      if (!lockStale(path, seen, now, staleMs)) return undefined;
+      const aside = `${path}.${nonce}.stale`;
+      try {
+        renameSync(path, aside);
       } catch {
-        // a third process holds the lock now; either way it is not ours
+        continue;
+      }
+      if (readOrUndefined(aside) !== seen) {
+        try {
+          linkSync(aside, path);
+        } catch {
+          // a third process holds the lock now; either way it is not ours
+        }
+        rmSync(aside, { force: true });
+        return undefined;
       }
       rmSync(aside, { force: true });
-      return undefined;
     }
-    rmSync(aside, { force: true });
+    return undefined;
+  } finally {
+    rmSync(tmp, { force: true });
   }
-  return undefined;
 }
 
 export function takeInboxLock(path: string, now: number): (() => void) | undefined {

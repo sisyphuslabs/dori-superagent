@@ -42,6 +42,12 @@ const checkedId = (id: string): string => {
   return id;
 };
 
+const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const safeSegment = (name: string): string => {
+  if (!SAFE_SEGMENT.test(name)) throw new Error(`invalid path segment ${JSON.stringify(name)}`);
+  return name;
+};
+
 export class Store {
   constructor(readonly root: string = process.env["DORI_HOME"] ?? join(homedir(), ".dori")) {
     for (const d of ["lanes", "inbox", "briefs", "receipts", "backlog", "loop/runs", "duty"])
@@ -59,6 +65,7 @@ export class Store {
   }
 
   lane(key: string): Lane | undefined {
+    if (!SAFE_SEGMENT.test(key)) return undefined;
     const raw = this.readJson<StoredLane>(join(this.root, "lanes", `${key}.json`));
     return raw && upgrade(raw);
   }
@@ -66,7 +73,8 @@ export class Store {
   /** Writes `paneId`/`tabId` from `sessionRef` beside it, so an older binary still reads the record. */
   saveLane(lane: Lane): void {
     const { id, container } = lane.sessionRef;
-    this.writeJson(join(this.root, "lanes", `${lane.key}.json`), { ...lane, paneId: id, tabId: container ?? "" });
+    const file = join(this.root, "lanes", `${safeSegment(lane.key)}.json`);
+    this.writeJson(file, { ...lane, paneId: id, tabId: container ?? "" });
   }
 
   lanes(): Lane[] {
@@ -94,7 +102,7 @@ export class Store {
   }
 
   briefPath(key: string): string {
-    return join(this.root, "briefs", `${key}.md`);
+    return join(this.root, "briefs", `${safeSegment(key)}.md`);
   }
 
   inboxPath(ref: SessionRef): string {

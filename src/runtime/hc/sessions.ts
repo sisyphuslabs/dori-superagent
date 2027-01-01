@@ -5,6 +5,7 @@ import { statusWord } from "./probe.ts";
 
 const NAME_MAX = 32;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MACHINE_RE = /^(?!\.{1,2}$)[a-z0-9][a-z0-9._-]{0,60}$/;
 export const RM_RETRIES = 5;
 export const RM_RETRY_MS = 200;
 
@@ -31,11 +32,20 @@ const str = (value: unknown): string | undefined => (typeof value === "string" &
 // Addresses with a machine prefix (`machine/t7`) are another core's terminals, mirrored into this core's list.
 const isLocal = (address: string | undefined): address is string => address !== undefined && !address.includes("/");
 
-async function liveNames(exec: Exec): Promise<Set<string>> {
+function remoteMachine(machine: string | undefined): string | undefined {
+  if (machine === undefined || machine === "local") return undefined;
+  if (!MACHINE_RE.test(machine)) throw new Error(`invalid remote machine ${JSON.stringify(machine)}`);
+  return machine;
+}
+
+async function liveNames(exec: Exec, machine?: string): Promise<Set<string>> {
   const names = new Set<string>();
+  const prefix = machine === undefined || machine === "local" ? undefined : `${machine}/`;
   for (const t of rows(await hcCall(exec, ["ls"]))) {
+    const addr = str(t["address"]);
     const name = str(t["name"]);
-    if (isLocal(str(t["address"])) && t["state"] === "live" && name !== undefined) names.add(name);
+    const matches = prefix === undefined ? isLocal(addr) : addr !== undefined && addr.startsWith(prefix);
+    if (matches && t["state"] === "live" && name !== undefined) names.add(name);
   }
   return names;
 }
@@ -44,6 +54,7 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
 export function createArgv(spec: CreateSpec, shell: string, name: string | undefined): string[] {
   for (const key of Object.keys(spec.env))
     if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
+  const remote = remoteMachine(spec.machine);
   const labels = [
     `dori.group=${spec.group ?? "dori"}`,
     `dori.role=${spec.role}`,
@@ -52,11 +63,11 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
   ];
   return [
     "run",
+    ...(remote === undefined ? [] : ["--on", remote]),
     "--bg",
     "--no-parent",
     "--no-notify",
-    "--cwd",
-    spec.cwd,
+    ...(spec.cwd === "" ? [] : ["--cwd", spec.cwd]),
     ...labels.flatMap((l) => ["--label", l]),
     ...(name === undefined ? [] : ["--name", name]),
     "--",
@@ -72,8 +83,9 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
  * Identity is the address plus labels, never the name.
  */
 export async function create(exec: Exec, spec: CreateSpec, shell: string): Promise<SessionRef> {
+  const remote = remoteMachine(spec.machine);
   const slug = slugName(spec.name);
-  const name = slug !== undefined && !(await liveNames(exec)).has(slug) ? slug : undefined;
+  const name = slug !== undefined && !(await liveNames(exec, remote)).has(slug) ? slug : undefined;
   let result: Record<string, unknown>;
   try {
     result = await hcCall(exec, createArgv(spec, shell, name));
@@ -81,8 +93,9 @@ export async function create(exec: Exec, spec: CreateSpec, shell: string): Promi
     if (name === undefined || !isKind(e, "name_taken")) throw e;
     result = await hcCall(exec, createArgv(spec, shell, undefined));
   }
-  const id = str(result["address"]);
-  if (id === undefined) throw new Error("hc run did not return an address");
+  const rawId = str(result["address"]);
+  if (rawId === undefined) throw new Error("hc run did not return an address");
+  const id = remote !== undefined && !rawId.includes("/") ? `${remote}/${rawId}` : rawId;
   return { runtime: "hc", id, group: spec.group ?? "dori" };
 }
 
