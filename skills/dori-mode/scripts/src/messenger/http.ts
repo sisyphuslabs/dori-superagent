@@ -2,6 +2,8 @@ import type { Clock } from "../run.ts";
 
 export type HttpRequest = {
   readonly method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+  /** Read-only RPCs may use POST. A create can have taken effect even when its response is a 5xx. */
+  readonly replayable?: boolean;
   readonly url: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string | FormData | Uint8Array<ArrayBuffer>;
@@ -54,6 +56,11 @@ export const withBackoff = async (
   for (let attempt = 0; attempt < policy.attempts; attempt++) {
     last = await http(req);
     if (last.status !== 429 && last.status < 500) return last;
+    if (last.status >= 500 && !(req.replayable ?? req.method !== "POST"))
+      throw new MessengerError(
+        `HTTP ${last.status}: outcome uncertain. Check the destination before retrying.`,
+        last.status,
+      );
     const header = Number(last.headers["retry-after"]);
     const fromBody = retryAfterFromBody?.(last.body);
     const waitS = Number.isFinite(header) && header > 0 ? header : fromBody;

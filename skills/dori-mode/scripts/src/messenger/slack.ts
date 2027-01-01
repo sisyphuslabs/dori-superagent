@@ -10,6 +10,14 @@ export type Posted = { readonly channel: string; readonly ts: string };
  * (#180, measured against the live API both ways). Their parameters are flat strings and numbers, which a form can carry.
  */
 const FORM_METHODS: ReadonlySet<string> = new Set(["conversations.replies", "files.getUploadURLExternal", "bots.info"]);
+const READ_METHODS: ReadonlySet<string> = new Set([
+  "auth.test",
+  "bots.info",
+  "client.counts",
+  "client.getWebSocketURL",
+  "conversations.replies",
+  "subscriptions.thread.getView",
+]);
 
 const asForm = (params: Record<string, unknown>): string =>
   new URLSearchParams(
@@ -39,6 +47,7 @@ export class Slack {
     const form = FORM_METHODS.has(method);
     const res = await withBackoff(this.http, this.clock, {
       method: "POST",
+      replayable: READ_METHODS.has(method),
       url: `${this.base}/${method}`,
       headers: form
         ? { ...this.headers(false), "Content-Type": "application/x-www-form-urlencoded; charset=utf-8" }

@@ -155,3 +155,45 @@ test("Discord messages are sent without pinging anyone and edited in place; thre
     "PATCH /channels/T1",
   ]);
 });
+
+for (const platform of ["discord", "slack", "telegram"] as const) {
+  test(platform + " never repeats a message after a server error, even after rate limiting", async () => {
+    const { http, seen } = fakeHttp((_, n) => {
+      if (n === 1) return ok({}, 429, { "retry-after": "1" });
+      if (n === 2) return ok({ ok: false }, 503);
+      return ok({ ok: true, id: "123", channel: "C1", ts: "123.4", result: { message_id: 42 } });
+    });
+    const { clock, waited } = sleeps();
+    const post = () => {
+      switch (platform) {
+        case "slack":
+          return new Slack(http, clock, { token: "fixture" }).post("C1", "once");
+        case "discord":
+          return new Discord(http, clock, "fixture").send("C1", "once");
+        case "telegram":
+          return new Telegram(http, clock, "fixture").send({ chatId: 1 }, "once");
+      }
+    };
+    await expect(post()).rejects.toThrow(/HTTP 503: outcome uncertain/);
+    expect(seen).toHaveLength(2);
+    expect(waited).toEqual([1000]);
+  });
+}
+
+test("Telegram rejects an HTTP error even if an intermediary returns a success-shaped body", async () => {
+  const { http, seen } = fakeHttp(() => ok({ ok: true, result: { message_id: 42 } }, 502));
+  await expect(new Telegram(http, sleeps().clock, "fixture").send({ chatId: 1 }, "once")).rejects.toBeInstanceOf(
+    MessengerError,
+  );
+  expect(seen).toHaveLength(1);
+});
+
+test("GET and read-only RPCs carried by POST still back off and retry", async () => {
+  const { http, seen } = fakeHttp((_, n) => (n % 2 === 1 ? ok({}, 503) : ok({ ok: true, result: [] })));
+  const { clock, waited } = sleeps();
+  await new Discord(http, clock, "fixture").call("GET", "/users/@me");
+  await new Telegram(http, clock, "fixture").call("getUpdates", {});
+  await new Slack(http, clock, { token: "fixture" }).call("conversations.replies", {});
+  expect(seen).toHaveLength(6);
+  expect(waited).toEqual([1000, 1000, 1000]);
+});
