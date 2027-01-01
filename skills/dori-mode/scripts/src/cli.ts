@@ -48,6 +48,13 @@ const USAGE = `dori <command> [options]
                                        array of {key,base,note,inputs?:[{key,revision}],sources?:[{id or query,revision}]}
   memory status|discard|recover <platform> --to TARGET [--thread ID] --draft ID
   worklog show <id> [--if-changed REV] read one item or confirm its content is unchanged
+  followup timer <id> <platform> --to TARGET [--thread ID] --seconds N --text TEXT
+                                       run in a persistent monitor, post this fallback at the deadline
+  followup send <id> <platform> --to TARGET [--thread ID] --text TEXT
+                                       deliver the result instead of the fallback
+  followup list [<id>]                 check open timers, or one item including its receipt
+  followup cancel <id>                 withdraw a waiting timer
+  followup resolve <id>                retire an uncertain attempt after checking and closing its worklog item
   close  <key> [--note TEXT] [--lesson TEXT] [--evidence PATH]
                                        close now (Done signals must read back live); an optional lesson never blocks it
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
@@ -109,6 +116,7 @@ const flags = parseArgs({
     print: { type: "boolean" },
     global: { type: "boolean" },
     source: { type: "string" },
+    seconds: { type: "string" },
     changes: { type: "string" },
     revision: { type: "string" },
     draft: { type: "string" },

@@ -6,6 +6,7 @@ import { type Command, die, every, slackAuth } from "./cli-context.ts";
 import { deadPaneTick, newDeadPaneState } from "./dead-panes.ts";
 import { watchTick } from "./done-flow.ts";
 import { freshnessTick } from "./freshness.ts";
+import { wakeProblems } from "./followups.ts";
 import {
   acquireSlot,
   decideNow,
@@ -116,7 +117,15 @@ export const opsCommands: Readonly<Record<string, Command>> = {
   "verify-pr": verifyPrCommand,
   watch: async ({ deps }) => {
     console.log("LANE_WATCH_READY");
+    let warned = new Set<string>();
     for (;;) {
+      try {
+        const problems = wakeProblems(deps.config.stateDir, deps.clock);
+        for (const line of problems) if (!warned.has(line)) console.log(line);
+        warned = new Set(problems);
+      } catch {
+        console.log("LANE_FOLLOWUP unreadable");
+      }
       for (const line of await watchTick(deps).catch((e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`]))
         console.log(line);
       await Bun.sleep(30_000);
