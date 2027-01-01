@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { backlogAdd, backlogDecide, backlogDrop, backlogImport, importId } from "../src/backlog.ts";
+import { main } from "../src/cli.ts";
 import { Refusal } from "../src/refusal.ts";
 import { HOUR, loopTick } from "../src/loop.ts";
 import { setup } from "./loop-setup.ts";
@@ -36,6 +37,58 @@ describe("backlog", () => {
     expect(d.store.item("ok-id")!.status).toBe("dropped");
     const run = await loopTick(d);
     expect(run.started).toEqual(["needs-q (p5)"]);
+  });
+
+  test("decide refuses an empty or blank --text; the item and its brief stay as they were", async () => {
+    const { d, add } = setup();
+    const item = add("pick-db", { decision: "postgres or sqlite?" });
+    const brief = readFileSync(item.brief, "utf8");
+    for (const text of ["", "  \n "]) {
+      await expect(main(["backlog", "decide", "pick-db", "--text", text], d)).rejects.toThrow("the message is empty");
+    }
+    expect(d.store.item("pick-db")).toEqual(item);
+    expect(readFileSync(item.brief, "utf8")).toBe(brief);
+  });
+
+  test("CLI: decide refuses an empty or blank message piped on stdin and takes a real one", async () => {
+    const { d, add } = setup();
+    const item = add("pick-db", { decision: "postgres or sqlite?" });
+    const brief = readFileSync(item.brief, "utf8");
+    const cli = resolve(import.meta.dir, "../src/cli.ts");
+    const env = { ...process.env, DORI_HOME: d.store.root, DORI_TELEMETRY: "0" };
+    const decide = async (message: string, ...flags: string[]) => {
+      // A real pipe: Bun hands the child /dev/null for an empty Blob.
+      const proc = Bun.spawn([process.execPath, cli, "backlog", "decide", "pick-db", ...flags], {
+        env,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (message) await proc.stdin.write(message);
+      await proc.stdin.end();
+      const [out, err, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      return { out, err, code };
+    };
+    // The last case: an empty --text is refused, never replaced by what is waiting on stdin.
+    for (const { message, flags } of [
+      { message: "", flags: [] },
+      { message: "  \n ", flags: [] },
+      { message: "sqlite\n", flags: ["--text", ""] },
+    ]) {
+      const refused = await decide(message, ...flags);
+      expect(refused).toMatchObject({ out: "", code: 2 });
+      expect(refused.err).toContain("the message is empty");
+    }
+    expect(d.store.item("pick-db")).toEqual(item);
+    expect(readFileSync(item.brief, "utf8")).toBe(brief);
+
+    expect(await decide("sqlite\n")).toMatchObject({ out: "DECIDED pick-db\n", code: 0 });
+    expect(d.store.item("pick-db")!.decision).toBeUndefined();
+    expect(readFileSync(item.brief, "utf8")).toBe(`${brief}\n\nDecision on "postgres or sqlite?": sqlite\n`);
   });
 
   test("import turns labelled issues into items once, with priority and decision labels", async () => {
