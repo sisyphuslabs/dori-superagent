@@ -155,3 +155,25 @@ test("a published signal reads npm view --json both as a bare string (npm 11) an
   expect((await checkSignal("published pkg@1.2.3", npm('[\n  "1.2.4"\n]\n'), io)).ok).toBe(false);
   expect((await checkSignal("published pkg@1.2.3", npm(""), io)).ok).toBe(false);
 });
+
+test("malformed gh answers fail only their own Done signal", async () => {
+  for (const signal of ["merged acme/app#1", "closed acme/app#2"]) {
+    for (const out of ["{", "null", "{}", '{"state":42}']) {
+      const checks = await checkDone(`${signal}; command ["true"]`, async ([cmd]) => ({
+        code: 0,
+        out: cmd === "gh" ? out : "",
+        err: "",
+      }));
+      expect(checks).toEqual([
+        { signal, ok: false, detail: "invalid gh response" },
+        { signal: 'command ["true"]', ok: true, detail: "exit 0" },
+      ]);
+    }
+  }
+  const merged = await checkSignal("merged acme/app#1", async () => ({
+    code: 0,
+    out: '{"state":"MERGED","mergeCommit":{"oid":["bad"]}}',
+    err: "",
+  }));
+  expect(merged.ok).toBe(false);
+});

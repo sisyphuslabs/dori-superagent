@@ -45,20 +45,29 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
     return { signal: s, ok: false, detail: e instanceof SignalSyntaxError ? e.message : String(e) };
   }
   switch (sig.kind) {
-    case "merged": {
-      const r = await run(["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,mergeCommit"]);
-      const j = r.code === 0 ? (JSON.parse(r.out) as { state?: string; mergeCommit?: { oid?: string } | null }) : {};
-      const sha = j.mergeCommit?.oid ?? "";
+    case "merged":
+    case "closed": {
+      const pr = sig.kind === "merged";
+      const fields = pr ? "state,mergeCommit" : "state";
+      const r = await run(["gh", pr ? "pr" : "issue", "view", sig.n, "--repo", sig.repo, "--json", fields]);
+      if (r.code !== 0) return { signal: s, ok: false, detail: r.err || "no answer" };
+      const invalid = { signal: s, ok: false, detail: "invalid gh response" };
+      let answer: { state?: unknown; mergeCommit?: { oid?: unknown } | null } | null;
+      try {
+        answer = JSON.parse(r.out);
+      } catch {
+        return invalid;
+      }
+      const state = answer?.state;
+      if (typeof state !== "string" || !state) return invalid;
+      if (!pr) return { signal: s, ok: state === "CLOSED", detail: state };
+      const sha = answer?.mergeCommit?.oid ?? "";
+      if (typeof sha !== "string") return invalid;
       return {
         signal: s,
-        ok: j.state === "MERGED" && sha.length > 0,
-        detail: j.state ? `${j.state} ${sha.slice(0, 10)}`.trim() : r.err || "no answer",
+        ok: state === "MERGED" && sha.length > 0,
+        detail: `${state} ${sha.slice(0, 10)}`.trim(),
       };
-    }
-    case "closed": {
-      const r = await run(["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"]);
-      const j = r.code === 0 ? (JSON.parse(r.out) as { state?: string }) : {};
-      return { signal: s, ok: j.state === "CLOSED", detail: j.state ?? (r.err || "no answer") };
     }
     case "published": {
       const r = await run(["npm", "view", `${sig.pkg}@${sig.version}`, "version", "--json"]);
