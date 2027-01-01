@@ -182,3 +182,21 @@ describe("duty loop", () => {
     expect(lead.received.at(-1)).toContain("[LOST busy]");
   });
 });
+
+test("a truncated inbox stays intact while duty flushes another pane and watches lanes", async () => {
+  const { d, w, brief, lead } = setup();
+  const lane = await startLane(d, "quiet", brief, { group: "w1" });
+  w.panes.get(lane.paneId)!.status = "idle";
+  w.clock = lane.createdAt + 10 * 60_000;
+  const damaged = d.store.inboxPath(href("w1:p9"));
+  const contents = '{"at":1,"from":"cli","text":"keep"}\n{"at":';
+  await Bun.write(damaged, contents);
+  d.store.enqueue(href("w1:p1"), { at: w.clock, from: "cli", text: "hello" });
+
+  const events = await dutyTick(d);
+  expect(events).toContainEqual(expect.objectContaining({ pane: "w1:p9", action: "flush-failed" }));
+  expect(events).toContainEqual({ pane: "w1:p1", action: "flushed" });
+  expect(lead.received).toContain("hello");
+  expect(events).toContainEqual({ lane: "quiet", action: "nudge-1" });
+  expect(await Bun.file(damaged).text()).toBe(contents);
+});

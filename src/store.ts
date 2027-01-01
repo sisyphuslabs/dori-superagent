@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -139,9 +139,9 @@ export class Store {
     return takeInboxLock(`${this.inboxPath(ref)}.lock`, now);
   }
 
-  /** Sessions with queued messages. */
+  /** Nonempty inbox files. Parse each queue inside duty's per-pane error handler. */
   inboxPanes(): SessionRef[] {
-    return inboxRefs(this.root).filter((r) => this.queued(r).length > 0);
+    return inboxRefs(this.root).filter((r) => (statSync(this.inboxPath(r), { throwIfNoEntry: false })?.size ?? 0) > 0);
   }
 
   private receiptPath(pr: string, sha: string): string {
