@@ -31,7 +31,7 @@ const sync: Command = async ({ values, deps }) => {
   for (const row of [...r.rows, ...r.unregistered])
     console.log([row.key, row.thread, row.pane, row.session, row.status].join(" | "));
   console.log(r.drift.length ? `DRIFT (${r.drift.length}):\n${r.drift.map((d) => `- ${d}`).join("\n")}` : "DRIFT none");
-  console.log(values["write"] ? "WROTE session ids" : "READ_ONLY");
+  console.log(values["write"] ? `WROTE session ids: ${r.written}` : "READ_ONLY");
 };
 
 const boot: Command = async ({ deps, config }) => {
