@@ -19,7 +19,7 @@ L'harness (`src/`) è la sala macchine dietro di lui: una sessione lead, un duty
 
 ## Cosa ottieni
 
-- Scrivi in un thread. Dori segna il messaggio con la reaction "eyes", risponde entro un minuto e, mentre un lavoro è in corso, il suo stato è un unico messaggio che lui modifica sul posto, con una breve nota di avanzamento ogni 15 minuti e a ogni milestone.
+- Scrivi in un thread. Dori conferma la ricezione con la reazione "eyes" e risponde subito nello stesso thread. Per i lavori più lunghi aggiorna un unico messaggio di stato quando ci sono novità utili e rispetta la frequenza che gli chiedi.
 - Ogni lavoro gira nella propria tab di herdr, registrato in un registro dall'avvio alla chiusura, tanti in parallelo quanti l'host ne regge. Un host guard blocca i nuovi avvii quando memoria, disco o numero di pane superano la sua soglia.
 - Niente "fatto" senza prova. Una lane dichiara il lavoro concluso con le prove, e la dichiarazione viene confrontata con lo stato reale: la PR ha il merge, la issue è chiusa, la versione è su npm, il comando passa, l'URL risponde. Una dichiarazione che non regge torna indietro come non conclusa entro 5 minuti, e una lane con lavoro non pushato non può chiudersi.
 - Ricevi un ping solo per il merge. Il lead è l'unica sessione che ti parla, e ti segnala una modifica al codice dopo il merge, con la PR e il commit di merge. Le lane e il duty loop non ti parlano mai.

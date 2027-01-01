@@ -19,7 +19,7 @@ Der Harness (`src/`) ist der Maschinenraum dahinter: eine Lead-Session, ein Duty
 
 ## Was du bekommst
 
-- Du schreibst in einen Thread. Dori markiert die Nachricht mit einer „eyes“-Reaktion, antwortet innerhalb einer Minute, und solange ein Job läuft, ist sein Status eine einzige Nachricht, die er an Ort und Stelle bearbeitet, mit einer kurzen Fortschrittsnotiz alle 15 Minuten und bei jedem Meilenstein.
+- Du schreibst in einen Thread. Dori bestätigt deine Nachricht mit einer „eyes“-Reaktion und antwortet zeitnah im selben Thread. Bei längeren Aufgaben aktualisiert Dori eine einzige Statusnachricht, sobald es etwas Wichtiges zu berichten gibt. Du kannst auch selbst festlegen, wie oft du Updates möchtest.
 - Jeder Job läuft in seinem eigenen herdr-Tab, vom Start bis zum Abschluss in einer Registry erfasst, so viele gleichzeitig, wie der Host trägt. Ein Host-Guard hält neue Starts zurück, wenn Arbeitsspeicher, Festplatte oder die Zahl der Panes seine Grenze überschreiten.
 - Kein „fertig“ ohne Beweis. Eine Lane meldet fertig mit Belegen, und die Meldung wird gegen den echten Zustand geprüft: Der PR ist gemergt, das Issue geschlossen, die Version liegt auf npm, der Befehl läuft durch, die URL antwortet. Eine Meldung, die nicht hält, geht innerhalb von 5 Minuten als nicht fertig zurück, und eine Lane mit ungepushter Arbeit lässt sich nicht schließen.
 - Nur der Merge löst einen Ping aus. Der Lead ist die einzige Session, die mit dir spricht, und er meldet eine Codeänderung nach dem Merge, mit dem PR und dem Merge-Commit. Lanes und der Duty-Loop sprechen nie mit dir.

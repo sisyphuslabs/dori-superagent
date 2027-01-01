@@ -19,7 +19,7 @@ The harness (`src/`) is the machine room behind him: one lead session, a duty lo
 
 ## What you get
 
-- You write in a thread. Dori marks the message with an "eyes" reaction, answers within a minute, and while a job runs its status is one message that he edits in place, with a short progress note every 15 minutes and at each milestone.
+- You write in a thread. Dori acknowledges your message with an "eyes" reaction and replies there promptly. During longer jobs, Dori edits one status message when there's useful news and follows any update schedule you request.
 - Every job runs in its own herdr tab, recorded in a registry from launch to close, as many at once as the host carries. A host guard holds new launches when memory, disk or the pane count cross its line.
 - No "done" without proof. A lane claims done with evidence, and the claim is checked against live state: the PR is merged, the issue is closed, the version is on npm, the command passes, the URL answers. A claim that doesn't hold goes back as not done within 5 minutes, and a lane with unpushed work can't close.
 - Only the merge gets a ping. The lead is the only session that talks to you, and it reports a code change after the merge, with the PR and the merge commit. Lanes and the duty loop never talk to you.
