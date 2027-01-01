@@ -82,6 +82,7 @@ export function releaseHeld(d: Deps, target: string, index: number, how: "ack" |
     d.store.saveInbox(
       ref,
       how === "ack" ? msgs.filter((_, i) => i !== index - 1) : msgs.map((x, i) => (i === index - 1 ? fresh : x)),
+      msgs,
     );
     return paneId;
   } finally {
@@ -109,7 +110,7 @@ export function dropQueued(d: Deps, target: string, index: number, all: boolean)
       const kept = msgs.filter((m) => m.attempt !== undefined);
       if (kept.length === msgs.length)
         throw new Refusal(`no queued entry in the inbox of ${paneId} can be dropped (see dori inbox list ${target})`);
-      d.store.saveInbox(ref, kept);
+      d.store.saveInbox(ref, kept, msgs);
       return { paneId, dropped: msgs.length - kept.length };
     }
     const m = Number.isInteger(index) ? msgs[index - 1] : undefined;
@@ -128,6 +129,7 @@ export function dropQueued(d: Deps, target: string, index: number, all: boolean)
     d.store.saveInbox(
       ref,
       msgs.filter((_, i) => i !== index - 1),
+      msgs,
     );
     return { paneId, dropped: 1 };
   } finally {

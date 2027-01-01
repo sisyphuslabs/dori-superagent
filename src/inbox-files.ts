@@ -1,6 +1,10 @@
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { refFromText, sameSession } from "./refs.ts";
+import { Refusal } from "./refusal.ts";
 import type { SessionRef } from "./runtime/types.ts";
 import type { QueuedMessage } from "./store-types.ts";
 
@@ -38,8 +42,27 @@ export function readQueue(path: string): QueuedMessage[] {
     .map((l) => JSON.parse(l) as QueuedMessage);
 }
 
-export const writeQueue = (path: string, msgs: readonly QueuedMessage[]): void =>
-  writeFileSync(path, msgs.map((m) => `${JSON.stringify(m)}\n`).join(""));
+// The pane lock spans a slow delivery. Producers must still be able to enqueue during it.
+// Hold this writer reservation only for synchronous file changes, including forwarding between panes.
+export function writeInboxes(root: string, change: () => void): void {
+  using db = new Database(join(root, "inbox", ".writer.sqlite"), { create: true });
+  db.run("PRAGMA busy_timeout=3000");
+  db.transaction(change).immediate();
+}
+
+export function writeQueue(path: string, msgs: readonly QueuedMessage[], before?: readonly QueuedMessage[]): void {
+  const latest = before ? readQueue(path) : [];
+  if (before && !isDeepStrictEqual(before, latest.slice(0, before.length)))
+    throw new Refusal("inbox changed during settlement; inspect the current queue before acting");
+  const next = before ? [...msgs, ...latest.slice(before.length)] : msgs;
+  const tmp = path + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(tmp, next.map((m) => `${JSON.stringify(m)}\n`).join(""), { mode: 0o600 });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
 
 export const appendQueue = (path: string, msg: QueuedMessage): void => appendFileSync(path, `${JSON.stringify(msg)}\n`);
 
