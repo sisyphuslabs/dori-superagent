@@ -1,4 +1,6 @@
-import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { INBOX_LOCK_STALE_MS } from "./store-types.ts";
 
@@ -21,13 +23,15 @@ const pidAlive = (pid: number): boolean => {
 
 /** An unreadable lock (a holder that died between create and write) is judged by the file's age. */
 function lockStale(path: string, content: string, now: number, staleMs: number): boolean {
-  let lock: { pid?: unknown; host?: unknown; at?: unknown } = {};
+  let lock: { pid?: unknown; host?: unknown; at?: unknown; guard?: unknown } = {};
   try {
-    lock = JSON.parse(content) as typeof lock;
+    lock = (JSON.parse(content) as typeof lock | null) ?? {};
   } catch {
     // fall through to the file's mtime
   }
-  // On this host the pid decides: a live holder keeps its lock however long an operation takes, or a second holder
+  // Called only with the writer reservation. A previous guarded holder has necessarily exited or released it.
+  if (lock.guard === "sqlite-v1") return true;
+  // Legacy markers predate the reservation. On this host the pid decides: a live holder keeps its lock however long an operation takes, or a second holder
   // would act on state the first is still changing. The age rule is only for locks from another host or locks that can't be read.
   if (lock.host === hostname() && typeof lock.pid === "number") return !pidAlive(lock.pid);
   const at =
@@ -43,39 +47,58 @@ function lockStale(path: string, content: string, now: number, staleMs: number):
   return now - at > staleMs;
 }
 
-/** Creates an exclusive lock and returns its release, or undefined while another live holder has it. */
+// Keep the sidecar inode stable. Removing it on release could split waiters across two files.
+// BEGIN IMMEDIATE reserves one writer even between connections in the same process. Closing the
+// connection releases that reservation, including on process death. No application data goes here.
+function reserve(path: string): Database | undefined {
+  const db = new Database(path + ".sqlite", { create: true });
+  try {
+    db.run("PRAGMA busy_timeout=0");
+    db.run("BEGIN IMMEDIATE");
+    return db;
+  } catch (error) {
+    db.close();
+    if ((error as NodeJS.ErrnoException).code === "SQLITE_BUSY") return undefined;
+    throw error;
+  }
+}
+
 export function takeLock(path: string, now: number, staleMs: number): (() => void) | undefined {
-  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: now });
-  for (let tries = 0; tries < 2; tries++) {
+  const db = reserve(path);
+  if (!db) return undefined;
+  let acquired = false;
+  try {
+    const seen = readOrUndefined(path);
+    if (seen !== undefined) {
+      if (!lockStale(path, seen, now, staleMs)) return undefined;
+      rmSync(path, { force: true });
+    }
+    const mine = JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      at: now,
+      guard: "sqlite-v1",
+      nonce: randomUUID(),
+    });
     try {
       writeFileSync(path, mine, { flag: "wx" });
-      return () => {
-        if (readOrUndefined(path) === mine) rmSync(path, { force: true });
-      };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
+      throw error;
     }
-    const seen = readOrUndefined(path);
-    if (seen === undefined) continue;
-    if (!lockStale(path, seen, now, staleMs)) return undefined;
-    const aside = `${path}.${process.pid}.stale`;
-    try {
-      renameSync(path, aside);
-    } catch {
-      continue;
-    }
-    if (readOrUndefined(aside) !== seen) {
+    acquired = true;
+    return () => {
+      if (!acquired) return;
+      acquired = false;
       try {
-        linkSync(aside, path);
-      } catch {
-        // a third process holds the lock now; either way it is not ours
+        if (readOrUndefined(path) === mine) rmSync(path, { force: true });
+      } finally {
+        db.close();
       }
-      rmSync(aside, { force: true });
-      return undefined;
-    }
-    rmSync(aside, { force: true });
+    };
+  } finally {
+    if (!acquired) db.close();
   }
-  return undefined;
 }
 
 export function takeInboxLock(path: string, now: number): (() => void) | undefined {

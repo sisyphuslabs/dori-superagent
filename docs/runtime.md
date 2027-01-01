@@ -93,6 +93,12 @@ hc has no workspaces, tabs or layout. Dori opens one terminal per session and la
 
 Only one duty loop runs per home, whatever the runtime: it takes `duty/lock` under `DORI_HOME`, and a second `dori duty` is refused while it is held.
 
+## Local lock files
+
+Inbox flushes, migration operations and per-head review gates reserve a writer on a stable `<name>.lock.sqlite` file. The separate `.lock` file describes the holder. A killed process releases the reservation even if its PID is reused. Leaving a live writer idle does not expire its reservation.
+
+Keep the sidecar in place, even when empty. Use a local filesystem that supports SQLite locking and stop older writers before upgrading a shared home. Legacy markers without a reservation still use the previous PID and age checks. Verify the process before removing an orphaned legacy marker.
+
 ## Targets
 
 `dori send`, `dori role` and `dori inbox` take a session in several forms:
