@@ -16,10 +16,10 @@ import {
   type SlotDeps,
 } from "./heavy-slot.ts";
 import { guardTick, sampleHost, sampleLoadMemory } from "./host-guard.ts";
+import { launchReport } from "./machines.ts";
 import { fetchHttp } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { Reports } from "./reports.ts";
-import { canLaunch } from "./routing.ts";
 import { realClock, run } from "./run.ts";
 import { syncRegistry } from "./sync.ts";
 import { formatVerifyPr, verifyPr } from "./verify-pr.ts";
@@ -145,9 +145,9 @@ export const opsCommands: Readonly<Record<string, Command>> = {
     });
   },
   heavy,
-  "can-launch": async ({ config }) => {
-    const v = canLaunch(await sampleHost(run), config.guard);
-    console.log(v.ok ? "CAN_LAUNCH" : `HOLD ${v.reasons.join(" | ")}`);
-    process.exit(v.ok ? 0 : 4);
+  "can-launch": async ({ config, values, deps }) => {
+    const report = await launchReport(deps.run, config.guard, values["machines"] === true);
+    for (const line of report.lines) console.log(line);
+    process.exit(report.exitCode);
   },
 };

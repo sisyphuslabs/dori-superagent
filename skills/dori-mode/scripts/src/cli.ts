@@ -58,7 +58,7 @@ const USAGE = `dori <command> [options]
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts
   heavy <label> -- <command ...>       run a heavy command when free memory and load allow one more
   heavy --status                       the current dynamic heavy limit, why, and the held slots
-  can-launch                           exit 0 if the host has room for a new lane, else print why and exit 4
+  can-launch [--machines]              exit 0 for room here, else print why and exit 4; --machines checks other machines too
   send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID | --draft ID]
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
   presence <slack|discord>             keep the account shown as online until stopped
@@ -89,6 +89,7 @@ const flags = parseArgs({
     reason: { type: "string", multiple: true },
     note: { type: "string" },
     write: { type: "boolean" },
+    machines: { type: "boolean" },
     loop: { type: "string" },
     "rest-to": { type: "string" },
     to: { type: "string" },

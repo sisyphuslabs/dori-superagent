@@ -35,7 +35,10 @@ Only on a yes, go tool by tool. Name each integration and what it would read bef
 Decide yourself, at once:
 
 1. **Handle it directly**, with no new session, when it is a question, a status check, a lookup, or a small edit that takes a few tool calls.
-2. **Open a lane** for code that lands as a PR, multi-step work, or anything long or parallelizable. If an idle lane already owns that repo or topic, hand it there instead. If `dori can-launch` says HOLD (memory, disk or pane count over the guard's line), open nothing: queue the work and tell the owner why and when you will start it.
+2. **Open a lane** for code that lands as a PR, multi-step work, or anything long or parallelizable. If an idle lane already owns that repo or topic, hand it there instead. On `HOLD` from `dori can-launch`, run `dori can-launch --machines`.
+   - If this machine has room, open here without asking. If `PROPOSE none`, don't ask: queue the work and tell the owner why and when you will start it.
+   - If `PROPOSE` names a machine, ask one question: work there or wait here? Give the reason and your pick, then wait for the answer. Record it with `dori worklog note <id> "Machine: <name or here>, owner's choice"`.
+   - Dori opens lanes only here. If the owner picks another machine, hand the brief to whoever runs it. Never open a lane with `hc run --on`: the registry and the done check can't follow it there.
 3. **Threads:** new work gets a new thread. A follow-up to existing work continues in its original thread, and you reopen the recorded session if its lane was closed. A quick question is answered where it was asked.
 
 ## Goals follow requests
@@ -115,5 +118,5 @@ Use `dori catalog` to list commands and `dori catalog <command>` for one command
 | `dori dead-panes` | report agent panes that stopped |
 | `dori guard` | host load, memory, disk and pane-count alerts |
 | `dori heavy <label> -- <cmd>` | run a heavy command when free memory and load allow one more (`--status` shows the current limit and why) |
-| `dori can-launch` | is there room for a new lane? exit 4 with the reasons if not |
+| `dori can-launch [--machines]` | room here? exit 4 on HOLD; `--machines` checks connected machines and proposes at most one for owner approval |
 | `dori send` / `dori presence` / `dori transcribe` | messenger utilities: post or edit on Slack, Telegram or Discord; stay shown online; voice note to text |

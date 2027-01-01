@@ -4,7 +4,10 @@ import { type Lane, statusOf } from "./registry.ts";
 
 export type LaunchVerdict = { readonly ok: boolean; readonly reasons: readonly string[] };
 
-export const canLaunch = (s: HostSample, t: GuardThresholds): LaunchVerdict => {
+export const canLaunch = (
+  s: Pick<HostSample, "memFreePct" | "diskFreeGb" | "panes">,
+  t: GuardThresholds,
+): LaunchVerdict => {
   const reasons: string[] = [];
   if (s.memFreePct < t.memFreeMinPct) reasons.push(`memory free ${+s.memFreePct.toFixed(1)}% < ${t.memFreeMinPct}%`);
   if (s.diskFreeGb < t.diskFreeMinGb) reasons.push(`disk free ${s.diskFreeGb.toFixed(0)} GB < ${t.diskFreeMinGb} GB`);

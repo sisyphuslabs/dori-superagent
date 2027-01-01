@@ -50,6 +50,9 @@ export const sampleLoadMemory = async (run: Runner): Promise<LoadMemory> => {
   return { load1, memFreePct: memKnown ? memRead : 100, loadKnown, memKnown };
 };
 
+export const diskGb = (output: string): number =>
+  num(output.split("\n").at(-1)?.trim().split(/\s+/)[3], Number.NaN) / 1_048_576;
+
 export const sampleHost = async (
   run: Runner,
   dataPath = "/",
@@ -57,7 +60,7 @@ export const sampleHost = async (
 ): Promise<HostSample> => {
   const { load1, memFreePct } = await sampleLoadMemory(run);
   const df = await run(["df", "-k", dataPath]);
-  const diskFreeGb = num(df.out.split("\n").at(-1)?.trim().split(/\s+/)[3], 0) / 1_048_576;
+  const diskFreeGb = diskGb(df.out) || 0;
   const swap = await run(["sysctl", "-n", "vm.swapusage"]);
   const swapFreeGb = num(/free = ([\d.]+)M/.exec(swap.out)?.[1], 0) / 1024;
   // A failed session list (no runtime, a refused call) is -1, never 0: an unknown count must not pass the guard.
