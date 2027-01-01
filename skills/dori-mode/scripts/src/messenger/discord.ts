@@ -10,6 +10,9 @@ const retryAfter = (body: string): number | undefined => {
   }
 };
 
+// Lane records use discord:<id>. Only the bare channel ID belongs in a Discord API path.
+const channel = (ref: string): string => (ref.startsWith("discord:") ? ref.slice("discord:".length) : ref);
+
 export class Discord {
   constructor(
     private readonly http: Http,
@@ -38,7 +41,7 @@ export class Discord {
 
   async send(channelId: string, content: string): Promise<string> {
     return (
-      await this.call<{ id: string }>("POST", `/channels/${channelId}/messages`, {
+      await this.call<{ id: string }>("POST", `/channels/${channel(channelId)}/messages`, {
         content: guardText(content),
         allowed_mentions: { parse: [] },
       })
@@ -46,7 +49,7 @@ export class Discord {
   }
 
   async edit(channelId: string, messageId: string, content: string): Promise<void> {
-    await this.call("PATCH", `/channels/${channelId}/messages/${messageId}`, { content: guardText(content) });
+    await this.call("PATCH", `/channels/${channel(channelId)}/messages/${messageId}`, { content: guardText(content) });
   }
 
   async typing(channelId: string): Promise<void> {

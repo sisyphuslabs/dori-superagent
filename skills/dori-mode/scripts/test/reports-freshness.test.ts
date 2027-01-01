@@ -197,3 +197,23 @@ test("structured lanes never fall back to unrelated pane report text", async () 
   expect((await freshnessTick(deps, "/home/test")).map((act) => act.kind)).toEqual(["no-report"]);
   expect(world.calls.some((call) => call[0] === "notify")).toBe(false);
 });
+
+test("a report post the hook could not deliver is warned once, not recorded as posted, and retried", async () => {
+  // Given a lane whose report is due and a thread hook that fails.
+  const world = newWorld();
+  const failing = (ms: number) =>
+    depsFor(world, fakeClock(ms), state.dir, { hooks: { threadReply: ["broken-hook", "{thread}", "{text}"] } });
+  await failing(T0).registry.write(lane);
+  reports.report(lane.key, "done", "all checks green", T0);
+  // When freshness runs twice; then the failure is said once and nothing counts as posted.
+  const first = await freshnessTick(failing(T0 + 30 * MIN), "/home/test");
+  expect(first.map((act) => act.kind)).toEqual(["warning"]);
+  expect(first[0]?.detail).toContain("chat:team/1");
+  expect(await freshnessTick(failing(T0 + 31 * MIN), "/home/test")).toEqual([]);
+  expect((await failing(T0).registry.read(lane.key))?.lastPostedReport).toBeUndefined();
+  // And once the hook works the same report is posted.
+  const working = depsFor(world, fakeClock(T0 + 32 * MIN), state.dir, {
+    hooks: { threadReply: ["notify", "{thread}", "{text}"] },
+  });
+  expect((await freshnessTick(working, "/home/test")).map((act) => act.kind)).toEqual(["posted"]);
+});

@@ -137,6 +137,11 @@ export const closeLane = async (
   if (hook && lane.thread !== "none") {
     const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }));
     cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
+    // The lane's thread is the requester's only automatic channel: a post that did not land is the caller's to fix.
+    if (r.code !== 0)
+      lines.push(
+        `THREAD_NOT_NOTIFIED ${lane.key}: the done post to ${lane.thread} failed; tell the requester yourself`,
+      );
   }
   const ref = sessionOf(lane);
   if (ref) {
